@@ -24,7 +24,7 @@ import {
 
 // Numbering (the owner, 2026-11-29): a letter after the number for each release, 1.84a to 1.84z, then 1.85a, so the
 // number itself climbs slowly.
-const VERSION = '1.84b';
+const VERSION = '1.84c';
 // Where friends get the app. icons/qr.svg and icons/qr.png are this address as a
 // QR code: if it ever changes, the two pictures have to be made again.
 const SHARE_URL ='https://seeley-trail-tracker.seeley-trails.workers.dev/'; // keep in step with version.json (tools/check-release.mjs checks it)
@@ -3802,7 +3802,18 @@ function updatePocket() {
   $('pocket-stats').textContent = `${fmtDist(tracker.dist)} · ${fmtClock(timeOf(state.current))}`;
 }
 
-$('btn-dark').addEventListener('click', enterDark);
+// In the Android app the dark screen is the worse choice: the screen is really still on, so in a pocket the phone's own
+// gestures can open the camera or another app over it. The power button turns the screen properly off and the app goes on
+// recording (owner, 2026-11-29: "most times I put it in my pocket, something else is enabled when I pull it out").
+$('btn-dark').addEventListener('click', async () => {
+  if (!NATIVE || !state.current) { enterDark(); return; }
+  const res = await ask({
+    title: 'Press the power button instead',
+    body: 'In this app you do not need the dark screen. Press the phone\'s power button and put it in your pocket: recording carries on with the screen really off, and nothing in your pocket can open the camera or anything else.\n\nThe dark screen leaves the screen on, so bumps in a pocket can still get through.',
+    buttons: [{ label: 'OK, I\'LL USE THE POWER BUTTON', value: 'cancel', cls: 'go' }, { label: 'Dark screen anyway', value: 'dark' }],
+  });
+  if (res.button === 'dark') enterDark();
+});
 
 // Slide the knob most of the way across to get the screen back: a pocket does not do that by accident.
 {
