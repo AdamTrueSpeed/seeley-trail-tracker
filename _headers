@@ -1,0 +1,14 @@
+# Cloudflare adds these to every page and file of the website (not to /api, which sets its own in worker/index.js).
+# Security review of 2026-11-26. The app's page also gets the full policy below (audit item S5): scripts, pictures and
+# connections from this site only, plus the two live-sharing relays. The owner tried it on his phone on 2026-11-26 with
+# nothing blocked. Keep it in step with STRICT_CSP in worker/index.js. If a new feature needs another address, add it in both.
+/
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' wss://broker.emqx.io:8084 wss://broker.hivemq.com:8884; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'none'
+/index.html
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' wss://broker.emqx.io:8084 wss://broker.hivemq.com:8884; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'none'
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer
+  Strict-Transport-Security: max-age=31536000
+  Content-Security-Policy: frame-ancestors 'none'; object-src 'none'; base-uri 'self'

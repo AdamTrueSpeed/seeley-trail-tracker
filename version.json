@@ -1,0 +1,33 @@
+{
+  "version": "1.82",
+  "files": [
+    "./",
+    "index.html",
+    "styles.css",
+    "manifest.json",
+    "js/activity.js",
+    "js/app.js",
+    "js/capacitor-core.js",
+    "js/challenge.js",
+    "js/db.js",
+    "js/demo.js",
+    "js/fixes.js",
+    "js/geo.js",
+    "js/hunt.js",
+    "js/kml.js",
+    "js/mapview.js",
+    "js/merge.js",
+    "js/native.js",
+    "js/reference.js",
+    "js/share.js",
+    "js/sync.js",
+    "js/tracker.js",
+    "js/transfer.js",
+    "js/width.js",
+    "icons/icon-180.png",
+    "icons/icon-192.png",
+    "icons/icon-512.png",
+    "icons/qr.png",
+    "icons/qr.svg"
+  ]
+}

@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#000000">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Seeley Trails">
+  <meta name="application-name" content="Seeley Trail Tracker">
+  <title>Seeley Trail Tracker</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<main id="app">
+
+  <!-- ===== Ride ===== -->
+  <section class="view" id="view-ride">
+    <button id="btn-install-top" class="installbar" hidden>TAP HERE TO INSTALL THIS APP ON YOUR PHONE</button>
+    <div id="ios-install" class="installbar ios" hidden>
+      <span><b>To install on iPhone:</b> tap Share
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M8 7l4-4 4 4M7 11H5v10h14V11h-2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        in Safari (it may be under the &bull;&bull;&bull; button), then <b>Add to Home Screen</b>. Do this before recording a ride.</span>
+      <button id="ios-install-close" aria-label="Hide this">&times;</button>
+    </div>
+    <div class="stats">
+      <div class="stat"><b id="st-speed">0</b><i>km/h</i></div>
+      <div class="stat"><b id="st-dist">0.00</b><i>km</i></div>
+      <div class="stat"><b id="st-acc">--</b><i>GPS &plusmn; m</i></div>
+      <div class="stat"><b id="st-time" class="clock">0:00</b><i>time</i></div>
+    </div>
+    <div id="activity" class="activity" hidden>
+      <span id="act-moving"></span><span id="act-steps"></span><span id="act-kcal"></span><span id="act-elev"></span>
+    </div>
+    <div class="mapwrap">
+      <canvas id="map-ride" class="map"></canvas>
+      <div id="status" class="status wait">Starting…</div>
+      <button id="share-pill" class="sharepill">LOCATION SHARING: OFF</button>
+      <button id="cond-pill" class="sharepill cond" hidden>TRAIL: TAP TO DESCRIBE</button>
+      <button id="hunt-pill" class="sharepill hunt" hidden>HUNT</button>
+      <div id="demo-flag" class="status demo" hidden>DEMO – simulated GPS</div>
+      <div class="mapbtns">
+        <button id="ride-in" aria-label="Zoom in">+</button>
+        <button id="ride-out" aria-label="Zoom out">&minus;</button>
+        <button id="ride-center" aria-label="Centre on me" class="on">&#9678;<small>me</small></button>
+        <button id="ride-fit" aria-label="Show everything">&#10530;<small>all</small></button>
+        <button id="ride-walked" class="word" aria-label="Show which trails have been recorded with GPS" hidden>GPS<small>done</small></button>
+        <button id="ride-names" class="word" aria-label="Switch the trail names between the real ones and the fan edition" hidden>NAME<small id="ride-names-what">real</small></button>
+        <button id="ride-show" class="word" aria-label="Choose which walks and rides are drawn on the map: all of them, today's only, or none">SHOW<small id="ride-show-what">all</small></button>
+      </div>
+      <div id="notice" class="notice" hidden></div>
+    </div>
+    <div class="actions" id="actions-idle">
+      <button id="btn-start" class="big go">START</button>
+      <button id="btn-pin-idle" class="big info">DROP PIN</button>
+      <button id="btn-photo-idle" class="big info">PHOTO</button>
+    </div>
+    <div class="actions rec" id="actions-rec" hidden>
+      <button id="btn-pause" class="big warn">PAUSE</button>
+      <button id="btn-pin" class="big info">DROP PIN</button>
+      <button id="btn-photo" class="big info">PHOTO</button>
+      <button id="btn-dark" class="big ghost">DARK SCREEN</button>
+      <button id="btn-finish" class="big stop two">FINISH &amp; SAVE</button>
+    </div>
+    <!-- Opens the phone's own camera; the picture comes back to the app. -->
+    <input type="file" id="photo-input" accept="image/*" capture="environment" hidden>
+  </section>
+
+  <!-- ===== My trails (called "Merge & export" until 1.47; the owner chose the plainer name) ===== -->
+  <section class="view" id="view-net" hidden>
+    <div class="mapwrap short">
+      <canvas id="map-net" class="map"></canvas>
+      <div class="mapbtns">
+        <button id="net-in" aria-label="Zoom in">+</button>
+        <button id="net-out" aria-label="Zoom out">&minus;</button>
+        <button id="net-fit" aria-label="Show everything">&#10530;<small>all</small></button>
+      </div>
+    </div>
+    <div class="panel">
+      <!-- Since 1.48 the cloud comes first on this screen (owner: the sync button "seems a little hidden"). -->
+      <div id="sync-bar" class="syncbar">
+        <span id="sync-bar-text"></span>
+        <button id="btn-sync-top" class="big info"></button>
+      </div>
+      <div class="layers">
+        <label><input type="checkbox" id="show-raw"><span class="key raw"></span>My tracks</label>
+        <label><input type="checkbox" id="show-merged"><span class="key merged" id="key-merged"></span>Combined</label>
+        <label id="show-ref-wrap"><input type="checkbox" id="show-ref"><span class="key ref"></span>Trail map</label>
+      </div>
+      <div class="toggle sys"><span><small>Trail system</small><b id="sys-val"></b><small id="sys-note"></small></span><button id="btn-sys" class="mid ghost">Change</button></div>
+      <div id="net-stats" class="netstats"></div>
+      <button id="btn-export" class="big go">EXPORT TO GOOGLE EARTH (.KML)</button>
+      <button id="btn-share" class="big ghost" hidden>SHARE THE FILE…</button>
+      <!-- Cloud sync lives here, with the other ways of getting walks off the phone (it was in Settings until 1.38). -->
+      <details id="cloud-details" open>
+        <summary>Cloud sync</summary>
+        <p class="hint" id="sync-info"></p>
+        <div class="btnrow">
+          <!-- Turning sync on and Sync now are the big button in the bar at the top of this screen. -->
+          <button id="btn-sync-join" class="mid ghost">Join with a code</button>
+          <button id="btn-sync-add" class="mid" hidden>Add another phone or computer</button>
+          <button id="btn-map-link" class="mid" hidden>Send the trail map to a friend</button>
+          <button id="btn-sync-move" class="mid" hidden>Move to the app's new address</button>
+          <button id="btn-sync-change" class="mid ghost" hidden>Change the family code</button>
+          <button id="btn-sync-off" class="mid ghost" hidden>Turn off</button>
+        </div>
+        <label class="toggle" id="auto-upload-wrap" hidden><span>Upload every finished walk by itself<small>Off: you are asked after each walk or ride.</small></span><input type="checkbox" id="auto-upload"></label>
+      </details>
+      <!-- Saved walks, rides, pins and photos. They had a tab of their own ("Saved") until 1.39. -->
+      <details id="rides-details" open>
+        <summary>Your walks and rides</summary>
+        <p class="hint">Tap one for its summary. Switch one off to leave it out of the trail network.</p>
+        <ul id="ride-list" class="list"></ul>
+        <p id="ride-empty" class="empty">Nothing saved yet. Go to <b>Record</b> and press START.</p>
+      </details>
+      <details id="pins-details">
+        <summary>Pins and photos</summary>
+        <ul id="pin-list" class="list"></ul>
+        <p id="pin-empty" class="empty">No pins dropped yet.</p>
+      </details>
+      <details id="totals" hidden>
+        <summary>Distance and time travelled</summary>
+        <ul id="totals-list" class="coverage"></ul>
+      </details>
+      <!-- Hidden since 1.44: cloud sync replaced it, and it only ever worked with a send link, which still opens it (checkInvite). -->
+      <details id="send-details" hidden>
+        <summary>Send to the map computer</summary>
+        <div class="btnrow"><button id="btn-send-map" class="mid">Send rides to my map</button></div>
+        <p class="hint">Sends every saved ride and pin to the computer that keeps your trail map. It needs a send link from that computer first.</p>
+      </details>
+      <details id="coverage" hidden>
+        <summary>Map trails covered so far</summary>
+        <ul id="coverage-list" class="coverage"></ul>
+      </details>
+      <details id="branch-details" hidden>
+        <summary>Branches</summary>
+        <ul id="branch-list" class="coverage"></ul>
+        <p class="hint">A branch is a named trail within the system. Names come from your existing map where a stretch follows one of its trails. To name or rename a stretch, open Trail segments below and tap its <b>Name</b> button.</p>
+      </details>
+      <details id="seg-details" hidden>
+        <summary>Trail segments</summary>
+        <ul id="seg-list" class="coverage"></ul>
+        <p class="hint">Tap a segment to see it on the map; tap <b>Name</b> to give it a branch name. Segments with the same name make up one branch.</p>
+        <p class="hint">Width is a rough guide: the width of the widest thing that has travelled the segment, plus how far apart the passes ran once GPS error is allowed for. A phone's GPS is only good to a few metres, so an ordinary trail shows as that width alone ("GPS-limited") and only wide stretches read wider. More passes make it firmer.</p>
+      </details>
+      <details id="who-details" hidden>
+        <summary>Contributors</summary>
+        <ul id="who-list" class="coverage"></ul>
+      </details>
+    </div>
+  </section>
+
+  <!-- ===== Scavenger hunt ===== -->
+  <section class="view page" id="view-hunt" hidden>
+    <h1>Challenges</h1>
+    <div id="chal-body"></div>
+    <h1>Scavenger hunt</h1>
+    <div id="hunt-body"></div>
+    <div id="hunt-past" hidden>
+      <h1>Finished hunts</h1>
+      <ul id="hunt-history" class="coverage card"></ul>
+    </div>
+  </section>
+
+  <!-- ===== Settings ===== -->
+  <section class="view page" id="view-settings" hidden>
+    <!-- The app's name, version and update button come first, where they are easy to find (owner, 2026-11-25); the tips stay under App at the end. -->
+    <div class="brand">
+      <img src="icons/icon-192.png" alt="" width="64" height="64">
+      <div><b>Seeley Trail Tracker</b><span id="version"></span></div>
+    </div>
+    <div class="btnrow">
+      <button id="btn-update" class="mid ghost">Check for updates</button>
+      <button id="btn-install" class="mid" hidden>Install on this phone</button>
+    </div>
+
+    <h1>You</h1>
+    <div class="toggle">
+      <img id="avatar-img" class="avatar" alt="">
+      <span>Your name<small id="name-val"></small><small>Saved with every walk, ride and pin you record on this phone.</small></span>
+      <button id="btn-name" class="mid ghost">Change</button>
+    </div>
+    <div class="btnrow">
+      <button id="btn-avatar" class="mid">Choose your picture</button>
+      <button id="btn-avatar-clear" class="mid ghost" hidden>Remove picture</button>
+    </div>
+    <input type="file" id="avatar-file" accept="image/*" hidden>
+    <div class="slider">
+      <div class="row"><span>Your weight</span><b id="weight-val"></b></div>
+      <input type="range" id="weight" min="35" max="160" step="1">
+      <small>Only used for the rough calorie figure. It stays on this phone.</small>
+    </div>
+
+    <h1>Friends and sharing</h1>
+    <div class="toggle"><span>Who can see where I am<small id="mode-val"></small><small id="mode-note"></small></span><button id="btn-mode" class="mid ghost">Change</button></div>
+    <div class="toggle"><span>My friend code<small id="code-val"></small><small>Anyone you give this to can see you while you are sharing. Give it only to people you trust.</small></span></div>
+    <div class="btnrow">
+      <button id="btn-code-share" class="mid">Send my code to a friend</button>
+      <button id="btn-code-new" class="mid ghost">New code</button>
+    </div>
+    <ul id="friend-list" class="coverage card"></ul>
+    <div class="btnrow"><button id="btn-friend-add" class="mid">Add a friend's code</button></div>
+    <details id="people-details" hidden>
+      <summary>On the map now</summary>
+      <ul id="people-list" class="coverage"></ul>
+    </details>
+
+    <h1>Share this app</h1>
+    <p class="hint">Friends can scan this with their phone's camera, on Android or iPhone, to open the app and install it. Their walks and rides stay on their own phone.</p>
+    <div class="qrcard">
+      <img src="icons/qr.svg" alt="QR code that opens Seeley Trail Tracker" width="220" height="220">
+      <span id="share-url"></span>
+    </div>
+    <div class="btnrow">
+      <button id="btn-share-link" class="mid">Share the link</button>
+      <button id="btn-share-qr" class="mid">Share the QR picture</button>
+    </div>
+    <div class="btnrow">
+      <button id="btn-print-qr" class="mid ghost">Print a QR poster</button>
+    </div>
+
+    <!-- Since 1.44 the technical settings are folded away, so the page is short for people who never need them. -->
+    <details id="adv-details" class="adv">
+    <summary>Advanced settings</summary>
+    <p class="hint">GPS, methods of travel, the trail map file and how tracks are combined. Most people never need to change these.</p>
+    <h1>GPS recording</h1>
+    <div class="slider">
+      <div class="row"><span>Ignore fixes worse than</span><b id="acc-val"></b></div>
+      <input type="range" id="acc" min="5" max="30" step="1">
+      <small>GPS readings less accurate than this are thrown away. 15 m is a good start; under heavy tree cover you may need 20.</small>
+    </div>
+    <div class="slider">
+      <div class="row"><span>Record a point every</span><b id="mind-val"></b></div>
+      <input type="range" id="mind" min="1" max="10" step="1">
+      <small>Minimum distance moved before the next point is saved.</small>
+    </div>
+    <label class="toggle"><span>Pause automatically when stopped<small>No pile of dots while you wait at a junction.</small></span><input type="checkbox" id="autopause"></label>
+    <label class="toggle"><span>Keep the screen on while recording<small>Needed: the phone stops giving GPS to the app when the screen turns off.</small></span><input type="checkbox" id="awake"></label>
+    <label class="toggle"><span>Go dark by itself while recording<small>After this long without a touch the screen goes black and locks, but GPS keeps recording. Slide to wake it.</small></span>
+      <select id="autodark">
+        <option value="0">Never</option>
+        <option value="30">30 seconds</option>
+        <option value="60">1 minute</option>
+        <option value="180">3 minutes</option>
+        <option value="600">10 minutes</option>
+      </select>
+    </label>
+
+    <h1>Methods of travel</h1>
+    <p class="hint">You pick one each time you press START. Each pass counts as a strip this wide, centred on the phone, and the distance is added to that method's total under My trails. To change it for a saved walk or ride, use its <b>Method</b> button.</p>
+    <ul id="veh-list" class="coverage card"></ul>
+    <div class="btnrow"><button id="btn-add-method" class="mid">Add a method of travel</button></div>
+
+    <h1>Existing trail map</h1>
+    <p id="ref-info" class="hint"></p>
+    <div class="btnrow">
+      <button id="btn-ref-load" class="mid">Load a KML / KMZ…</button>
+      <button id="btn-ref-clear" class="mid ghost">Remove</button>
+    </div>
+    <input type="file" id="ref-file" accept=".kml,.kmz,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz" hidden>
+
+    <h1>Merging tracks into trails</h1>
+    <p class="hint">How the walks and rides you record are combined into one trail network on the My trails screen. Most people never need to change these.</p>
+    <div class="slider">
+      <div class="row"><span>Merge distance</span><b id="thr-val"></b></div>
+      <input type="range" id="thr" min="3" max="20" step="1">
+      <small>Tracks closer together than this become one trail. Raise it if you still see double lines; lower it if two separate trails are being joined.</small>
+    </div>
+    <div class="slider">
+      <div class="row"><span>Smoothing</span><b id="smo-val"></b></div>
+      <input type="range" id="smo" min="0" max="10" step="1">
+      <small>Higher irons out GPS wobble and uses fewer points; lower keeps every bend.</small>
+    </div>
+
+    <h1>Google Earth export</h1>
+    <label class="toggle"><span>Trail colour</span><select id="color"></select></label>
+    </details>
+
+    <h1>Backup</h1>
+    <p class="hint" id="storage-info"></p>
+    <div class="btnrow">
+      <button id="btn-backup" class="mid">Save a backup file</button>
+      <button id="btn-restore" class="mid ghost">Restore…</button>
+    </div>
+    <input type="file" id="backup-file" accept=".json,application/json" hidden>
+
+    <h1>App</h1>
+    <div id="strict-wrap" class="toggle" hidden><span>Safety rule<small id="strict-note"></small></span></div>
+    <ul class="tips">
+      <li>Never press the power button during a ride: phones stop giving GPS to web apps the moment the screen is really off, or another app is in front. Use DARK SCREEN instead: it looks off and is safe in a pocket, but keeps recording.</li>
+      <li id="tip-ios" hidden>iPhone: if GPS shows as blocked or stays weak, open the iPhone's Settings &gt; Privacy &amp; Security &gt; Location Services &gt; Safari Websites, choose While Using the App and turn on Precise Location. If the screen still dims during a ride, set Display &amp; Brightness &gt; Auto-Lock to Never while riding.</li>
+      <li>Wait for the GPS number at the top to turn green before you set off.</li>
+      <li>Turn on cloud sync (under My trails) to keep a safe copy of every walk and ride. Without it, everything stays on this phone only: save a backup file now and then.</li>
+      <li>To see walks and rides from two phones together, use cloud sync on both (Add another phone or computer), or save a backup file on one and use Restore on the other. Each one keeps the name of whoever recorded it.</li>
+      <li>The app looks for a newer version every time it opens with a signal, and installs it by itself.</li>
+    </ul>
+  </section>
+</main>
+
+<nav class="tabs" id="tabs">
+  <button data-view="ride" class="active">Record</button>
+  <button data-view="net">My trails</button>
+  <button data-view="hunt">Play</button>
+  <button data-view="settings">Settings</button>
+</nav>
+
+<dialog id="dlg">
+  <form method="dialog">
+    <h2 id="dlg-title"></h2>
+    <p id="dlg-body"></p>
+    <div id="dlg-extra"></div>
+    <img id="dlg-img" alt="" hidden>
+    <input id="dlg-input" type="text" autocomplete="off" autocapitalize="words" enterkeyhint="done">
+    <div id="dlg-chips" class="chips"></div>
+    <div id="dlg-btns" class="dlg-btns"></div>
+  </form>
+</dialog>
+<!-- A photo at full screen: pinch, drag or double-tap to zoom. -->
+<dialog id="viewer">
+  <div id="viewer-stage"><img id="viewer-img" alt="" draggable="false"></div>
+  <div class="viewer-bar">
+    <div><b id="viewer-title"></b><span id="viewer-info"></span></div>
+    <button id="viewer-close" class="mid">Close</button>
+  </div>
+</dialog>
+<div id="toast" class="toast" hidden></div>
+
+<!-- Dark screen: the display stays on (so GPS keeps coming) but shows black and
+     ignores touches, so the phone can go in a pocket. Slide to get the screen back. -->
+<div id="pocket" class="pocket" hidden>
+  <div class="pocket-info"><b id="pocket-state">RECORDING</b><span id="pocket-stats"></span></div>
+  <div class="slide" id="pocket-slide">
+    <div class="knob" id="pocket-knob">&#9654;</div>
+    <span>slide to wake the screen</span>
+  </div>
+</div>
+
+<!-- Only this shows on paper when "Print a QR poster" is used. -->
+<section id="poster">
+  <h1>Seeley Trail Tracker</h1>
+  <p class="lead">Map your trails with your phone. Works with no signal.</p>
+  <img src="icons/qr.svg" alt="">
+  <p class="url" id="poster-url"></p>
+  <ol>
+    <li>Point your phone's camera at the square and tap the link that appears.</li>
+    <li><b>Android:</b> tap the blue INSTALL bar at the top (or the &#8942; menu, then Install app).</li>
+    <li><b>iPhone:</b> in Safari tap Share, then Add to Home Screen.</li>
+    <li>Open it from your home screen, press START and allow location.</li>
+  </ol>
+</section>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
