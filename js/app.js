@@ -24,7 +24,7 @@ import {
 
 // Numbering (the owner, 2026-11-29): a letter after the number for each release, 1.84a to 1.84z, then 1.85a, so the
 // number itself climbs slowly.
-const VERSION = '1.84a';
+const VERSION = '1.84b';
 // Where friends get the app. icons/qr.svg and icons/qr.png are this address as a
 // QR code: if it ever changes, the two pictures have to be made again.
 const SHARE_URL ='https://seeley-trail-tracker.seeley-trails.workers.dev/'; // keep in step with version.json (tools/check-release.mjs checks it)
@@ -1090,6 +1090,7 @@ async function beginRide() {
   tracker.start();
   rideMap.center();
   notice('');
+  askLeaveAlarm(); // web version: may the phone buzz if something else takes over the screen while recording?
   setWake(true).then((ok) => {
     if (NATIVE) { // the Android app records with the screen off, so none of the screen advice applies
       if (!localStorage.getItem('tt-native-tip')) {
@@ -3897,10 +3898,38 @@ $('net-in').addEventListener('click', () => netMap.zoom(1.5));
 $('net-out').addEventListener('click', () => netMap.zoom(1 / 1.5));
 $('net-fit').addEventListener('click', () => { if (!netMap.fit(['raw', 'merged'])) netMap.fit(); });
 
+// ---- an alarm when the app is pushed off the screen during a recording (web version) ----
+//
+// In a pocket the phone's own gestures can open something else (the camera, say) over the dark screen, and a web page
+// cannot stop that: the recording then stands still and nobody notices until the phone comes out. So at that moment the
+// phone buzzes with a notification that brings the app back when tapped. The Android app does not need it (it records in
+// the background). It needs the phone's permission to notify, asked once at START.
+const LEFT_TAG = 'tt-left';
+const canAlarm = () => !NATIVE && !DEMO && 'Notification' in window && 'serviceWorker' in navigator;
+function askLeaveAlarm() {
+  if (!canAlarm() || Notification.permission !== 'default' || settings.alarmAsked) return;
+  settings.alarmAsked = true;
+  saveSettings();
+  try { Notification.requestPermission()?.catch?.(() => {}); } catch { /* an old browser: no alarm */ }
+}
+async function leaveAlarm(on) {
+  if (!canAlarm() || Notification.permission !== 'granted') return;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    if (on) {
+      await reg.showNotification('Recording has stopped: tap to get it back', {
+        body: 'Something else came up on the screen, so GPS is not being recorded. Tap here to bring Seeley Trail Tracker back.',
+        tag: LEFT_TAG, renotify: true, requireInteraction: true, vibrate: [600, 200, 600, 200, 600], icon: 'icons/icon-192.png',
+      });
+    } else for (const n of await reg.getNotifications({ tag: LEFT_TAG })) n.close();
+  } catch { /* no alarm this time */ }
+}
+
 document.addEventListener('visibilitychange', () => {
   if (!tracker) return;
   if (document.visibilityState === 'hidden') {
     state.hiddenAt = Date.now();
+    if (state.current && tracker.state === 'recording') leaveAlarm(true);
     // No position goes out while the app is in the background, except during a walk or ride that is being recorded:
     // the phone is then in a pocket with the screen off, and that is exactly when the family wants to see it (1.83).
     if (!state.current) share.pause();
@@ -3908,6 +3937,7 @@ document.addEventListener('visibilitychange', () => {
     else tracker.unwatch(); // save the battery when nothing is being recorded
     return;
   }
+  leaveAlarm(false);
   share.resume();
   syncSoon();
   if (state.gpsWanted) tracker.watch();
@@ -3915,7 +3945,7 @@ document.addEventListener('visibilitychange', () => {
     setWake(true);
     const away = Date.now() - state.hiddenAt;
     if (away > 15000 && tracker.state === 'recording' && !NATIVE) {
-      notice(`GPS was not recorded for ${fmtDur(away)} while the screen was off or another app was in front. Next time use DARK SCREEN instead of the power button.`);
+      notice(`GPS was not recorded for ${fmtDur(away)} while the screen was off or another app was in front. If that stretch is on the trail map it is filled in as an estimate. The installed Android app keeps recording with the screen off.`);
     }
   } else if (Date.now() - update.checkedAt > 10 * 60000) {
     checkForUpdate(); // the app was brought back to the front: same check as when it opens
