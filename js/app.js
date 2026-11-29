@@ -6,6 +6,7 @@ import { Tracker } from './tracker.js';
 import { MapView } from './mapview.js';
 import { buildNetwork } from './merge.js';
 import { fixGpsErrors } from './fixes.js';
+import { trailGraph, fillGaps } from './gaps.js';
 import { buildKml, buildKmz, parseKml, readKmlFile, TRAIL_COLORS } from './kml.js';
 import { prepareReference, nameSegments, coverage, overlapShare, indexConditions, conditionsAlong, conditionText, trailsAlong } from './reference.js';
 import { estimateWidth, widthLabel, VEHICLES, vehicleOf } from './width.js';
@@ -21,7 +22,9 @@ import {
   dailyWinners, challengeLink, readChallengeLink, createChallenge, fetchChallenge, postScores, sendInvites, fetchInvites,
 } from './challenge.js';
 
-const VERSION = '1.84';
+// Numbering (the owner, 2026-11-29): a letter after the number for each release, 1.84a to 1.84z, then 1.85a, so the
+// number itself climbs slowly.
+const VERSION = '1.84a';
 // Where friends get the app. icons/qr.svg and icons/qr.png are this address as a
 // QR code: if it ever changes, the two pictures have to be made again.
 const SHARE_URL ='https://seeley-trail-tracker.seeley-trails.workers.dev/'; // keep in step with version.json (tools/check-release.mjs checks it)
@@ -98,6 +101,8 @@ if (!settings.deviceId) {
 const state = {
   rides: [],            // ride records, oldest first
   tracks: new Map(),    // ride id -> segments [[{seg, lat, lon, alt, t, acc, spd}]]
+  fills: new Map(),     // ride id -> gaps filled along the trail map, an estimate (js/gaps.js); most rides have none
+  graph: null,          // the trail map as a web of joined points, for filling gaps
   pins: [],
   ref: null,            // imported existing trail map
   refIndex: null,
@@ -200,8 +205,21 @@ function timeOf(ride) {
   return Math.max(0, end - (ride.clockAt ?? ride.startedAt ?? 0) - (ride.pausedMs ?? 0));
 }
 
-/** Time spent actually moving, in ms, from the ride's recorded points. */
-const movingOf = (ride) => movingTimeOf(state.tracks.get(ride.id) ?? []);
+/** Time spent actually moving, in ms, from the ride's recorded points (plus the estimated time across filled gaps). */
+const movingOf = (ride) => movingTimeOf(state.tracks.get(ride.id) ?? []) + (state.fills.get(ride.id)?.ms ?? 0);
+
+// Gaps filled along the trail map (js/gaps.js): an estimate, kept apart from the recording. It is never saved, synced or
+// used for mapping; it is drawn dotted and counted in the outing's distance, moving time and steps.
+function estimateGaps(ride) {
+  const segs = state.tracks.get(ride.id) ?? [];
+  const moving = movingTimeOf(segs);
+  const fill = segs.length > 1 ? fillGaps(segs, state.graph, methodOf(ride).kind, moving > 0 ? (ride.dist ?? 0) / (moving / 1000) : 0) : null;
+  if (fill?.fills.length) state.fills.set(ride.id, fill); else state.fills.delete(ride.id);
+}
+/** Metres of an outing that are estimated along the trail map (0 for most). */
+const estOf = (ride) => state.fills.get(ride.id)?.metres ?? 0;
+/** An outing's distance: what was recorded plus what was estimated across its gaps. */
+const distOf = (ride) => (ride.dist ?? 0) + estOf(ride);
 
 /** Close off a pause that is under way (the ride is resumed, finished, or picked up again after the app closed). */
 function endPause(ride, until = clockNow(), since = ride.pausedAt) {
@@ -218,7 +236,7 @@ function totalsByMethod(rides) {
     const name = methodOf(r).name;
     const e = by.get(name) ?? by.set(name, { name, noun: nounOf(r), kind: methodOf(r).kind, rides: 0, dist: 0, time: 0, moving: 0, kcal: 0, steps: 0 }).get(name);
     e.rides++;
-    e.dist += r.dist ?? 0;
+    e.dist += distOf(r);
     e.time += timeOf(r);
     e.moving += movingOf(r);
     e.kcal += kcalOf(r);
@@ -235,12 +253,13 @@ const kcalOf = (ride) => kcalOfRide(state.tracks.get(ride.id) ?? [], methodOf(ri
 /** Steps for a ride on foot (counted by the phone, or guessed from distance); null for anything else. */
 function stepsOf(ride) {
   if (methodOf(ride).kind !== 'foot') return null;
-  return ride.steps ?? stepsFromDistance(ride.dist ?? 0);
+  // Across a filled gap the phone counted nothing: those steps are guessed from the estimated distance.
+  return ride.steps != null ? ride.steps + stepsFromDistance(estOf(ride)) : stepsFromDistance(distOf(ride));
 }
 const stepsText = (ride) => {
   const n = stepsOf(ride);
   if (n == null) return '';
-  return `${ride.steps == null || ride.stepsEstimated ? '~' : ''}${n.toLocaleString()} steps`;
+  return `${ride.steps == null || ride.stepsEstimated || estOf(ride) ? '~' : ''}${n.toLocaleString()} steps`;
 };
 const fmtKcal = (kcal) => `~${Math.round(kcal).toLocaleString()} kcal`;
 const fmtClock = (ms) => {
@@ -323,13 +342,14 @@ function conditionsOfRide(ride) {
 /** The end-of-ride report, one fact per line. */
 function reportLines(ride) {
   const m = methodOf(ride), elev = elevOf(ride), conds = conditionsOfRide(ride);
-  const time = timeOf(ride), moving = movingOf(ride);
+  const time = timeOf(ride), moving = movingOf(ride), fill = state.fills.get(ride.id);
   return [
     `${m.name} · ${fmtDate(ride.startedAt)} · ${byName(ride)}`,
-    `Distance: ${fmtDist(ride.dist)}`,
+    `Distance: ${fmtDist(distOf(ride))}`,
     `Time: ${fmtClock(time)}`,
+    estOf(ride) ? `Estimated: ${fmtDist(estOf(ride))} of that is filled in along the trail map, where the GPS dropped out (${fill.fills.length} gap${fill.fills.length === 1 ? '' : 's'}, about ${fmtDur(fill.ms)}). It is drawn dotted and is not used for mapping.` : null,
     `Moving time: ${fmtClock(moving)}${time > moving + 30000 ? ` (stopped for ${fmtDur(time - moving)})` : ''}`,
-    moving > 0 ? `Average speed while moving: ${fmtSpeed(ride.dist, moving)}` : null,
+    moving > 0 ? `Average speed while moving: ${fmtSpeed(distOf(ride), moving)}` : null,
     stepsOf(ride) != null ? `Steps: ${stepsText(ride).replace(' steps', '')}` : null,
     `Calories: ${fmtKcal(kcalOf(ride))}`,
     elev ? `Highest point: ${Math.round(elev.high)} m` : 'Elevation: not enough GPS height readings',
@@ -355,15 +375,16 @@ function suggestedName(ride, noun) {
 function reportView(ride) {
   const el = (tag, cls, text) => Object.assign(document.createElement(tag), cls ? { className: cls } : {}, text != null ? { textContent: text } : {});
   const moving = movingOf(ride), steps = stepsOf(ride) != null ? stepsText(ride).replace(' steps', '') : null;
-  const figures = [[fmtDist(ride.dist), 'distance'], [fmtClock(timeOf(ride)), 'time'],
-    steps ? [steps, 'steps'] : [moving > 0 ? fmtSpeed(ride.dist, moving).replace(' km/h', '') : '-', 'km/h average']];
+  const figures = [[fmtDist(distOf(ride)), estOf(ride) ? 'distance (part estimated)' : 'distance'], [fmtClock(timeOf(ride)), 'time'],
+    steps ? [steps, 'steps'] : [moving > 0 ? fmtSpeed(distOf(ride), moving).replace(' km/h', '') : '-', 'km/h average']];
   const grid = el('div', 'netstats report');
   for (const [v, k] of figures) { const d = el('div'); d.append(el('b', null, v), el('i', null, k)); grid.append(d); }
   const more = el('details', 'more');
   more.append(el('summary', null, 'More details'));
-  for (const line of reportLines(ride).slice(1)) if (!/^(Distance|Time|Steps):/.test(line)) more.append(el('p', null, line));
+  const lines = reportLines(ride).slice(1);
+  for (const line of lines) if (!/^(Distance|Time|Steps|Estimated):/.test(line)) more.append(el('p', null, line));
   const wrap = el('div');
-  wrap.append(grid, more);
+  wrap.append(grid, ...lines.filter((l) => l.startsWith('Estimated:')).map((l) => el('p', 'hint', l)), more);
   return wrap;
 }
 
@@ -461,7 +482,7 @@ async function offerSync(ride) {
 function contributorsOf(rides, pins) {
   const by = new Map();
   const entry = (name) => by.get(name) ?? by.set(name, { name, rides: 0, dist: 0, pins: 0 }).get(name);
-  for (const r of rides) { const e = entry(byName(r)); e.rides++; e.dist += r.dist ?? 0; }
+  for (const r of rides) { const e = entry(byName(r)); e.rides++; e.dist += distOf(r); }
   for (const p of pins) entry(byName(p)).pins++;
   return [...by.values()].sort((a, b) => b.dist - a.dist || b.pins - a.pins);
 }
@@ -622,6 +643,10 @@ async function loadAll() {
   state.refIndex = prepareReference(state.ref);
   // A stretch the owner confirmed was a GPS error is shown on the trail it really followed (js/fixes.js).
   for (const r of state.rides) state.tracks.set(r.id, fixGpsErrors(r.id, state.tracks.get(r.id), state.ref));
+  // Gaps in a recording whose two ends lie on the trail map are filled along it, as an estimate (js/gaps.js).
+  state.graph = trailGraph(state.ref);
+  state.fills.clear();
+  for (const r of state.rides) if (r.status === 'done') estimateGaps(r);
   state.walked = state.ref ? ((await db.get('kv', 'walked')) ?? null) : null;
   state.branches = (await db.get('kv', 'branches')) ?? [];
   state.branchIndex = branchIndexOf(state.branches);
@@ -718,8 +743,14 @@ function refreshRideMap() {
   $('ride-show-what').textContent = show === 'none' ? 'map' : show;
   // On "today", each walk of the day gets a colour of its own, in the order they started (the owner, 2026-11-25).
   const shown = shownRides(show);
-  rideMap.setLayer('saved', shown.flatMap((r, i) =>
-    (state.tracks.get(r.id) ?? []).map((pts) => ({ pts, color: show === 'today' ? dayColor(i, shown.length).hex : SAVED_COLOR, width: 2.5 }))));
+  // Gaps filled along the trail map are drawn dotted in the walk's own colour: an estimate, not a recording.
+  rideMap.setLayer('saved', shown.flatMap((r, i) => {
+    const color = show === 'today' ? dayColor(i, shown.length).hex : SAVED_COLOR;
+    return [
+      ...(state.tracks.get(r.id) ?? []).map((pts) => ({ pts, color, width: 2.5 })),
+      ...(state.fills.get(r.id)?.fills ?? []).map((f) => ({ pts: f.pts, color, width: 2.5, dash: [2, 6] })),
+    ];
+  }));
   rideMap.setPins(state.pins);
 }
 
@@ -1186,6 +1217,7 @@ async function finishRide() {
     endPause(ride, ride.finishedAt);
     ride.name = res.text || suggested || `${capital(noun)} ${n}`;
     ride.status = 'done';
+    estimateGaps(ride);
     await db.put('rides', ride);
     toast(`Saved "${ride.name}"`);
   }
@@ -1545,6 +1577,7 @@ async function recoverUnfinished() {
       });
       ride.name = named.text || ride.name || `${capital(noun)} ${n}`;
       ride.status = 'done';
+      estimateGaps(ride);
     }
     await db.put('rides', ride);
     if (ride.status === 'done') {
@@ -1566,7 +1599,7 @@ function renderRides() {
     li.innerHTML = `
       <label class="switch"><input type="checkbox" data-act="include" ${r.include ? 'checked' : ''} aria-label="Use this ride in the trail network"><span></span></label>
       <div data-act="report"><div class="name">${esc(r.name)}</div>
-        <div class="meta"><b>${esc(byName(r))}</b> · ${esc(methodOf(r).short + seatText(r))} · ${fmtDate(r.startedAt)} · ${fmtDist(r.dist)} · ${fmtDur(timeOf(r))} · ${
+        <div class="meta"><b>${esc(byName(r))}</b> · ${esc(methodOf(r).short + seatText(r))} · ${fmtDate(r.startedAt)} · ${estOf(r) ? '~' : ''}${fmtDist(distOf(r))} · ${fmtDur(timeOf(r))} · ${
   [stepsText(r), fmtKcal(kcalOf(r)), elevOf(r) ? `↕ ${Math.round(elevOf(r).diff)} m` : ''].filter(Boolean).join(' · ')}</div></div>
       <div class="acts five"><button data-act="report">Report</button><button data-act="rename">Rename</button><button data-act="vehicle">Method</button><button data-act="show">Show on map</button><button data-act="delete" class="del">Delete</button></div>`;
     return li;

@@ -1,5 +1,5 @@
 {
-  "version": "1.84",
+  "version": "1.84a",
   "files": [
     "./",
     "index.html",
@@ -12,6 +12,7 @@
     "js/db.js",
     "js/demo.js",
     "js/fixes.js",
+    "js/gaps.js",
     "js/geo.js",
     "js/hunt.js",
     "js/kml.js",
