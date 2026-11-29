@@ -94,7 +94,7 @@ export async function mapLink(code, set) {
 /**
  * One full exchange with the cloud.
  * @param shared { get(), set(data) } the settings every device shares (trail system name, added methods of travel)
- * @returns { changed, sent, got }: `changed` means this device's storage now holds something new
+ * @returns { changed, sent, got, share }: `changed` means this device's storage now holds something new
  */
 export async function syncNow(code, shared) {
   const call = async (path, init = {}) => {
@@ -113,7 +113,7 @@ export async function syncNow(code, shared) {
     return res;
   };
   const state = { cursor: 0, points: {}, photos: {}, kvAt: {}, ...((await db.get('kv', 'sync')) ?? {}) };
-  let changed = false, sent = 0, got = 0, skipped = 0;
+  let changed = false, sent = 0, got = 0, skipped = 0, share = null;
 
   // ---- what has changed here ----
   const byId = async (store) => new Map((await db.all(store)).map((v) => [String(v.id), v]));
@@ -173,6 +173,7 @@ export async function syncNow(code, shared) {
     sent += batch.length;
     for (const item of res.items ?? []) await take(item);
     state.cursor = res.seq ?? state.cursor;
+    share = res.share ?? share;
     await db.put('kv', state, 'sync');
     more = out.length > 0 || !!res.more;
   }
@@ -212,7 +213,7 @@ export async function syncNow(code, shared) {
     state.photos[id] = 1;
     await db.put('kv', state, 'sync');
   }
-  return { changed, sent, got, skipped };
+  return { changed, sent, got, skipped, share }; // share: the family's key for its live-position channel
 }
 
 /**

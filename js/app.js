@@ -21,7 +21,7 @@ import {
   dailyWinners, challengeLink, readChallengeLink, createChallenge, fetchChallenge, postScores, sendInvites, fetchInvites,
 } from './challenge.js';
 
-const VERSION = '1.82';
+const VERSION = '1.83';
 // Where friends get the app. icons/qr.svg and icons/qr.png are this address as a
 // QR code: if it ever changes, the two pictures have to be made again.
 const SHARE_URL ='https://seeley-trail-tracker.seeley-trails.workers.dev/'; // keep in step with version.json (tools/check-release.mjs checks it)
@@ -2152,7 +2152,9 @@ function applySharing() {
     mode: settings.sharing,
     me: { id: settings.deviceId, name: settings.userName || 'Someone', code: myCode(), avatar: settings.avatar ?? null },
     friends: settings.friends,
-    family: cloud.code || null,
+    // The family's live channel is made from a key the cloud hands every phone of the family at sync (1.83), so that
+    // phones whose sync codes differ but open the same family still meet. Until the first sync, from the code itself.
+    family: cloud.code ? (localStorage.getItem('tt-family-key') || cloud.code) : null,
   }).then(renderPeople, () => {});
 }
 
@@ -2164,7 +2166,7 @@ async function offerFamilySharing() {
   if (DEMO || !cloud.code || settings.sharing !== 'private' || settings.familyAsked || $('dlg').open) return;
   const res = await ask({
     title: 'See your family on the map?',
-    body: 'Phones on your family\'s cloud sync can see each other on the map while the app is open on each of them. Each phone has to say yes. Your position is scrambled on this phone before it leaves. To stop, tap the sharing line at the top of the map.',
+    body: 'Phones on your family\'s cloud sync can see each other on the map while the app is open on each of them, or recording a walk. Each phone has to say yes. Your position is scrambled on this phone before it leaves. To stop, tap the sharing line at the top of the map.',
     buttons: [{ label: 'YES, SHARE WITH FAMILY', value: 'yes', cls: 'go' }, { label: 'Not now', value: 'cancel' }],
   });
   settings.familyAsked = true;
@@ -3183,6 +3185,10 @@ async function runSync(manual = false, tries = 1) {
     const res = await withRetries(() => syncNow(cloud.code, sharedPrefs), tries);
     cloud.at = Date.now();
     cloud.error = null;
+    if (res.share && res.share !== localStorage.getItem('tt-family-key')) {
+      localStorage.setItem('tt-family-key', res.share);
+      applySharing(); // onto the family's shared live channel
+    }
     if (res.changed && !state.current) {
       await loadAll();
       state.network = null;
@@ -3268,6 +3274,7 @@ async function useSyncCode(code) {
   cloud.code = code;
   cloud.at = 0;
   localStorage.setItem('tt-sync-code', code);
+  localStorage.removeItem('tt-family-key'); // another family's: this one's comes with the sync below
   if (settings.systemName || settings.customVehicles?.length) await db.touch('kv', 'prefs');
   renderCloud();
   await runSync(true);
@@ -3380,6 +3387,7 @@ $('btn-sync-change').addEventListener('click', async () => {
   cloud.code = next;
   localStorage.setItem('tt-sync-code', next);
   localStorage.removeItem('tt-sync-code-last');
+  localStorage.removeItem('tt-family-key'); // the cloud makes a new one, which the sync below brings
   renderCloud();
   await applySharing(); // the family's live-position channel follows the code
   await runSync(true);
@@ -3395,6 +3403,7 @@ $('btn-sync-off').addEventListener('click', async () => {
   localStorage.setItem('tt-sync-code-last', cloud.code);
   cloud.code = null;
   localStorage.removeItem('tt-sync-code');
+  localStorage.removeItem('tt-family-key');
   renderCloud();
   applySharing(); // off the family's channel as well
 });
@@ -3838,7 +3847,9 @@ document.addEventListener('visibilitychange', () => {
   if (!tracker) return;
   if (document.visibilityState === 'hidden') {
     state.hiddenAt = Date.now();
-    share.pause(); // no position goes out while the app is in the background
+    // No position goes out while the app is in the background, except during a walk or ride that is being recorded:
+    // the phone is then in a pocket with the screen off, and that is exactly when the family wants to see it (1.83).
+    if (!state.current) share.pause();
     if (state.current) db.put('rides', state.current);
     else tracker.unwatch(); // save the battery when nothing is being recorded
     return;
