@@ -94,9 +94,10 @@ export async function mapLink(code, set) {
 /**
  * One full exchange with the cloud.
  * @param shared { get(), set(data) } the settings every device shares (trail system name, added methods of travel)
- * @returns { changed, sent, got, share }: `changed` means this device's storage now holds something new
+ * @param device { id, name, v, mode } who this device is, for the family's list of connected devices
+ * @returns { changed, sent, got, share, phones }: `changed` means this device's storage now holds something new
  */
-export async function syncNow(code, shared) {
+export async function syncNow(code, shared, device = null) {
   const call = async (path, init = {}) => {
     // A request that cannot connect, is cut off (the phone changing from mobile data to Wi-Fi, a weak signal in the bush) or
     // gets no answer in a minute is a dropped connection, said in plain words and marked so that it can be tried again.
@@ -113,7 +114,7 @@ export async function syncNow(code, shared) {
     return res;
   };
   const state = { cursor: 0, points: {}, photos: {}, kvAt: {}, ...((await db.get('kv', 'sync')) ?? {}) };
-  let changed = false, sent = 0, got = 0, skipped = 0, share = null;
+  let changed = false, sent = 0, got = 0, skipped = 0, share = null, phones = null, cloudNow = null;
 
   // ---- what has changed here ----
   const byId = async (store) => new Map((await db.all(store)).map((v) => [String(v.id), v]));
@@ -165,7 +166,7 @@ export async function syncNow(code, shared) {
   let more = true;
   while (more) {
     const batch = out.splice(0, 100);
-    const res = await (await call('sync', { method: 'POST', body: JSON.stringify({ since: state.cursor, items: batch }) })).json();
+    const res = await (await call('sync', { method: 'POST', body: JSON.stringify({ since: state.cursor, items: batch, device }) })).json();
     for (const item of batch) {
       await db.sent(item);
       if (item.kind === 'kv') state.kvAt[item.id] = item.updated;
@@ -174,6 +175,8 @@ export async function syncNow(code, shared) {
     for (const item of res.items ?? []) await take(item);
     state.cursor = res.seq ?? state.cursor;
     share = res.share ?? share;
+    phones = res.phones ?? phones;
+    cloudNow = res.now ?? cloudNow;
     await db.put('kv', state, 'sync');
     more = out.length > 0 || !!res.more;
   }
@@ -213,7 +216,8 @@ export async function syncNow(code, shared) {
     state.photos[id] = 1;
     await db.put('kv', state, 'sync');
   }
-  return { changed, sent, got, skipped, share }; // share: the family's key for its live-position channel
+  // share: the family's key for its live-position channel; phones: the family's devices and when the cloud last heard from each
+  return { changed, sent, got, skipped, share, phones, cloudNow };
 }
 
 /**

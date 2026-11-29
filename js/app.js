@@ -21,7 +21,7 @@ import {
   dailyWinners, challengeLink, readChallengeLink, createChallenge, fetchChallenge, postScores, sendInvites, fetchInvites,
 } from './challenge.js';
 
-const VERSION = '1.83';
+const VERSION = '1.84';
 // Where friends get the app. icons/qr.svg and icons/qr.png are this address as a
 // QR code: if it ever changes, the two pictures have to be made again.
 const SHARE_URL ='https://seeley-trail-tracker.seeley-trails.workers.dev/'; // keep in step with version.json (tools/check-release.mjs checks it)
@@ -2174,6 +2174,7 @@ async function offerFamilySharing() {
   saveSettings();
   if (res.button !== 'yes') return;
   await applySharing();
+  syncSoon();
   if (state.view === 'settings') renderSettings();
   toast('Sharing with family. They see you once they say yes too.', 5000);
 }
@@ -2238,6 +2239,7 @@ async function chooseSharing() {
   settings.sharing = res.button;
   saveSettings();
   await applySharing();
+  syncSoon(); // the family's list of phones says who is sharing
   if (state.view === 'settings') renderSettings();
   toast(`Sharing: ${MODES[settings.sharing].label}`);
 }
@@ -3103,6 +3105,23 @@ function renderCloud() {
     : cloud.busy ? 'On. Syncing now…'
       : cloud.error ? `On, but the last sync did not get through (${cloud.error}). It will try again by itself.`
         : when ? `On. Everything was in step at ${when}.` : 'On. Waiting for a signal to sync.';
+  // Who is really connected: every phone and computer the cloud has heard from on this family's sync.
+  const phones = on ? (cloud.phones ?? []) : [];
+  $('sync-phones').hidden = !phones.length;
+  if (phones.length) {
+    const line = (text, cls) => Object.assign(document.createElement('div'), { textContent: text, className: cls ?? '' });
+    const ago = (at) => {
+      const min = Math.round((Date.now() - (cloud.skew ?? 0) - at) / 60000);
+      return min < 3 ? 'synced just now' : min < 90 ? `synced ${min} minutes ago`
+        : `last synced ${new Date(at + (cloud.skew ?? 0)).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
+    };
+    const old = (v) => v.localeCompare(VERSION, undefined, { numeric: true }) < 0;
+    $('sync-phones').replaceChildren(
+      line(`On your family's sync (${phones.length}):`),
+      ...phones.map((p) => line(`• ${p.name}${p.device === settings.deviceId ? ' (this one)' : ''}: ${ago(p.at)}, ${p.mode === 'private' ? 'location sharing OFF' : 'location sharing on'}${old(p.ver) ? `, older app (${p.ver})` : ''}`)),
+      line('A phone that is missing here is not on your family\'s sync: send it the link with "Add another phone or computer".'),
+    );
+  }
   $('btn-sync-join').hidden = on;
   for (const id of ['btn-sync-add', 'btn-sync-off', 'btn-sync-change', 'btn-map-link']) $(id).hidden = !on;
   // The bar at the top of My trails: where the cloud stands in a line, and the one button most people need.
@@ -3182,9 +3201,11 @@ async function runSync(manual = false, tries = 1) {
   cloud.busy = true;
   renderCloud();
   try {
-    const res = await withRetries(() => syncNow(cloud.code, sharedPrefs), tries);
+    const me = { id: settings.deviceId, name: settings.userName || 'Someone', v: VERSION, mode: settings.sharing };
+    const res = await withRetries(() => syncNow(cloud.code, sharedPrefs, me), tries);
     cloud.at = Date.now();
     cloud.error = null;
+    if (res.phones) { cloud.phones = res.phones; cloud.skew = Date.now() - (res.cloudNow ?? Date.now()); }
     if (res.share && res.share !== localStorage.getItem('tt-family-key')) {
       localStorage.setItem('tt-family-key', res.share);
       applySharing(); // onto the family's shared live channel
