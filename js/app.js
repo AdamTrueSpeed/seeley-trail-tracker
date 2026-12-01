@@ -24,7 +24,7 @@ import {
 
 // Numbering (the owner, 2026-11-29): a letter after the number for each release, 1.84a to 1.84z, then 1.85a, so the
 // number itself climbs slowly.
-const VERSION = '1.84j';
+const VERSION = '1.84k';
 // Where friends get the app. icons/qr.svg and icons/qr.png are this address as a
 // QR code: if it ever changes, the two pictures have to be made again.
 const SHARE_URL ='https://seeley-trail-tracker.seeley-trails.workers.dev/'; // keep in step with version.json (tools/check-release.mjs checks it)
@@ -424,7 +424,7 @@ function reportLines(ride) {
   ].filter(Boolean);
 }
 
-/** A name from the trails an outing followed ("Teslin, Kluane and Kings Throne walk"), or null if it followed none on the map. */
+/** A name from the trails an outing followed ("The Starlit Way, Rivendell and Fangorn Forest walk"), or null if it followed none on the map. */
 function suggestedName(ride, noun) {
   const names = trailsAlong(state.refIndex, state.tracks.get(ride.id) ?? [])
     .map((t) => t.name).filter((nm) => !/link|boundary|wetland/i.test(nm)).slice(0, 3);
@@ -768,9 +768,12 @@ async function loadAll() {
     } catch { /* not there: no built-in map */ }
   }
   showBase((await db.get('kv', 'basemap')) ?? null);
+  // The map as it is kept (old names, for the one fix below that knows a trail by its old name), then as it is used.
+  const kept = state.ref;
+  state.ref = homeNames(state.ref);
   state.refIndex = prepareReference(state.ref);
   // A stretch the owner confirmed was a GPS error is shown on the trail it really followed (js/fixes.js).
-  for (const r of state.rides) state.tracks.set(r.id, fixGpsErrors(r.id, state.tracks.get(r.id), state.ref));
+  for (const r of state.rides) state.tracks.set(r.id, fixGpsErrors(r.id, state.tracks.get(r.id), kept));
   // Gaps in a recording whose two ends lie on the trail map are filled along it, as an estimate (js/gaps.js).
   try { state.graph = trailGraph(state.ref); } catch (err) { console.error(err); state.graph = null; }
   try { findAltShifts(); } catch (err) { console.error(err); state.altShift.clear(); }
@@ -783,81 +786,76 @@ async function loadAll() {
 
 // ---- map layers -------------------------------------------------------------
 
-// Names on the built-in map that the owner asked to have moved off the trail lines (2026-11-25): the words shown ("\n" starts
-// a second line), a place of their own ([lat, lon]; otherwise the middle of the line), a shift [right, down] in screen
-// pixels and how the words line up on that spot. Any other name, and any other map, is placed as before.
-const LABEL_PLACES = {
-  'To Sea Can': { text: 'To\nSea Can', shift: [22, 24] },                                       // the link to the sea can (one of the "Link trails" until map 36): two lines, lower and right, clear of White Pass
-  Hootalinqua: { shift: [14, 14] },                                                             // a little down (and right, clear of Kings Throne's name), so the trail's curve shows
-  'Little Salmon': { straddle: true },                                                          // the gap between the two words sits on the trail line, so the line shows through
-  'Hunt Camp': { text: '' },                                                                    // the circle's trail: the place name "Hunt Camp" is already written inside it
-  'Link trails': { text: '' },                                                                // the other links carry no name on the map
-  Teslin: { at: [44.9303302, -75.8201451], shift: [0, -26] },                                   // above Bucket's name, between the Teslin and Bucket lines (the spot is the middle of Bucket)
-  'The Riddermark': { text: 'The\nRiddermark', at: [44.9269639, -75.8143138], shift: [6, -6], align: 'left' },   // right of the bulge on the meadow's east side, clear of Moose Creek; may run past the boundary
-  'Moose Creek': { text: 'Moose\nCreek', shift: [-22, 34] },                                    // two lines, left and down, clear of the wetland's edge
-  Kluane: { shift: [22, 0] },                                                                   // a little to the right
-  Bucket: { shift: [0, 28] },                                                                  // down
-  'Maple Meadow': { text: 'Maple\nMeadow', shift: [6, -24] },                                 // two lines, up a little
+// ---- the home trails' names ----
+//
+// OWNER, 2026-12-01: "the MacGregor Estates map can be moved entirely over to the Tolkien version of naming within the app,
+// shedding the legacy names and the option to toggle to it. I want the interface as clean as possible." (A "legacy version"
+// is kept outside the app: the official map and the plan documents still carry the old names.)
+//
+// The map the cloud hands out still has the old names in it, because it is the official map. So the names are changed here,
+// once, as the map is loaded (homeNames): everything after that (the words on the map, the list of trails, the names
+// suggested for a walk, "where am I") sees only the new ones. The scheme is his: west to east from Bag End, nothing dark.
+// Keep in step by hand with FANMAP / FANPIECE in render_trailmap_v2.py (the printed "Middle-earth Fan Edition").
+const HOME_NAMES = {
+  Teslin: 'The Starlit Way', 'White Pass': 'The Great East Road', 'Moose Creek': 'The Enchanted River', 'Kings Throne': 'Fangorn Forest',
+  Kluane: 'Rivendell', Bucket: 'The Old Forest', Takhini: 'Ithilien', 'Maple Meadow': 'Lothl\u00f3rien', Hootalinqua: 'Mirkwood',
+  'Little Salmon': 'The Entwash', 'Rail access': 'Grey Havens', 'To Sea Can': 'The Hidden Valley', Entrance: 'Hobbiton',
+  'Hunt Camp': 'Bree', House: 'Bag End',
 };
+/** True for the home property's map, in either set of names (The Riddermark is in both). */
+const isHomeMap = (ref) => !!ref?.lines?.some((l) => l.name === 'The Riddermark');
+/** The home map with its trails and places under their new names; any other map exactly as it is. */
+function homeNames(ref) {
+  if (!isHomeMap(ref)) return ref;
+  const named = (o) => (HOME_NAMES[o.name] ? { ...o, name: HOME_NAMES[o.name] } : o);
+  return { ...ref, lines: ref.lines.map(named), points: (ref.points ?? []).map(named) };
+}
 
-// The fan edition's names (the owner's alternate names, as on the fan map), shown instead when the NAMES button is on
-// (owner, 2026-11-25: "Ensure there is a fan edition toggle to the map so we can see the updated names"). Only the words
-// change: lines, colours and lengths are the same map. Where a fan name needs a different spot from the real one, it is here.
-const FAN_PLACES = {
-  // Since 2026-12-01 the fan edition is the "Middle-earth Fan Edition": the owner's own scheme, west to east from Bag End,
-  // "magical and wonder-filled" (nothing dark), each name matched to its trail. Three things differ from his written sheet,
-  // each agreed or told: The Riddermark stays on the meadow, the hunt camp is Bree (not Lake-town: no water there), and The
-  // Mirror of Galadriel is on the green tail into the wetlands, which is the trail he described, while Little Salmon keeps
-  // The Entwash. The loops (There and Back Again, The Road to Rivendell ...) have no line of their own here.
-  // Keep in step by hand with FANMAP / FANPIECE in render_trailmap_v2.py.
-  Teslin: { text: 'The Starlit Way' },
-  'White Pass': { text: 'The Great\nEast Road' },
-  'Moose Creek': { text: 'The Enchanted\nRiver' },
-  'Kings Throne': { text: 'Fangorn Forest' },
-  Kluane: { text: 'Rivendell' },
-  Bucket: { text: 'The Old Forest' },
-  Takhini: { text: 'Ithilien' },
-  'Maple Meadow': { text: 'Lothl\u00f3rien' },
-  'To Sea Can': { text: 'The Hidden\nValley' },
-  Entrance: { text: 'Hobbiton' },
-  Hootalinqua: { text: 'Mirkwood', shift: [-32, -8] },                                         // left of its line, clear of The Elf-path's name
-  'Little Salmon': { text: 'The Entwash' },                                                    // two words: the gap sits on the line, as for Little Salmon
-  'Rail access': { text: 'Grey Havens' },
+// Where each name is written on the map: the words shown ("\n" starts a second line), a place of their own ([lat, lon];
+// otherwise the middle of the line), a shift [right, down] in screen pixels and how the words line up on that spot.
+// Placed by hand so that no name lies on a trail line (owner, 2026-11-25). Any other map is placed automatically.
+const LABEL_PLACES = {
+  'The Hidden Valley': { text: 'The Hidden\nValley', shift: [22, 24] },                          // the link to the sea can: two lines, lower and right, clear of The Great East Road
+  Mirkwood: { shift: [-32, -8] },                                                                // left of its line, clear of The Elf-path's name
+  'The Entwash': { straddle: true },                                                             // the gap between the two words sits on the trail line, so the line shows through
+  Bree: { text: '' },                                                                            // the circle's trail: the place name "Bree" is already written inside it
+  'Link trails': { text: '' },                                                                   // the links' own names are HOME_POINTS below
+  'The Starlit Way': { at: [44.9303302, -75.8201451], shift: [0, -26] },                         // above The Old Forest's name, between the two lines (the spot is the middle of The Old Forest)
+  'The Riddermark': { text: 'The\nRiddermark', at: [44.9269639, -75.8143138], shift: [6, -6], align: 'left' },   // right of the bulge on the meadow's east side, clear of The Enchanted River; may run past the boundary
+  'The Enchanted River': { text: 'The Enchanted\nRiver', shift: [-22, 34] },                     // two lines, left and down, clear of the wetland's edge
+  'The Great East Road': { text: 'The Great\nEast Road' },
+  Rivendell: { shift: [22, 0] },                                                                 // a little to the right
+  'The Old Forest': { shift: [0, 28] },                                                          // down
+  'Lothl\u00f3rien': { shift: [6, -24] },                                                        // up a little
 };
 // What the home trails are like underfoot, in the owner's words (2026-12-01): shown with each trail under My trails >
-// "Map trails covered so far". Keys are the real trail names. (The green tail into the wetlands, "The Mirror of Galadriel",
-// is "tight, one way and can be wet": it is one of the Link trails here, which share one line of that list, so its note is
-// on the fan map's footer instead.)
+// "Map trails covered so far". (The green tail into the wetlands, The Mirror of Galadriel, is "tight, one way and can be
+// wet": it is one of the Link trails here, which share one line of that list, so its note is on the printed map's footer.)
 const TRAIL_NOTES = {
-  'Kings Throne': 'Easy: wide, smooth and level',
-  'White Pass': 'Moderate: rocky footing along the western stretch',
-  Bucket: 'Moderate: winding woods, rocky',
-  'Maple Meadow': 'Moderate: a scenic clearing with rocky sections underfoot',
-  'The Riddermark': 'Easy to moderate: open, easy meadow walking, reached by a short rocky climb from the hunt camp',
+  'Fangorn Forest': 'Easy: wide, smooth and level',
+  'The Great East Road': 'Moderate: rocky footing along the western stretch',
+  'The Old Forest': 'Moderate: winding woods, rocky',
+  'Lothl\u00f3rien': 'Moderate: a scenic clearing with rocky sections underfoot',
+  'The Riddermark': 'Easy to moderate: open, easy meadow walking, reached by a short rocky climb from Bree',
 };
-// The places written on the map (not trails) under their Middle-earth names.
-const FAN_POINT_NAMES = { House: 'Bag End', 'Hunt Camp': 'Bree' };
-// The edition also names three of the link trails, which carry no name otherwise: each beside the middle of its link.
-const FAN_POINTS = [
+// Three of the link trails have names of their own, written beside the middle of each (they are parts of one "Link trails" line).
+const HOME_POINTS = [
   { name: 'The Elf-path', lat: 44.9277398, lon: -75.8158299, shift: [10, -14], color: '#8ecbff' },
   { name: 'Nimrodel', lat: 44.9248997, lon: -75.816235, shift: [0, 14], color: '#8ecbff' },
   { name: 'Mirror of Galadriel', lat: 44.9262317, lon: -75.8129327, shift: [10, 16], color: '#3caa50' },
 ];
-const fanOn = () => !!settings.fanNames && state.ref?.lines.some((l) => l.name === 'The Riddermark'); // only on the built-in Seeley map
-const labelPlace = (name) => (fanOn() && FAN_PLACES[name] ? { ...LABEL_PLACES[name], ...FAN_PLACES[name] } : LABEL_PLACES[name]);
 
 /** The built-in map's place names, plus "Wetlands" in the corner behind its wetland line (owner, 2026-11-25). */
 function refPoints() {
   if (!state.ref || !settings.showRef) return [];
   const wet = state.ref.lines.some((l) => l.name === 'Wetland boundary');
-  const places = fanOn() ? state.ref.points.map((p) => (FAN_POINT_NAMES[p.name] ? { ...p, name: FAN_POINT_NAMES[p.name] } : p)) : state.ref.points;
-  return [...places, ...(wet ? [{ name: 'Wetlands', lat: 44.92443, lon: -75.81341 }] : []), ...(fanOn() ? FAN_POINTS : [])];
+  return [...state.ref.points, ...(wet ? [{ name: 'Wetlands', lat: 44.92443, lon: -75.81341 }] : []), ...(isHomeMap(state.ref) ? HOME_POINTS : [])];
 }
 
 function refLines(alpha) {
   if (!state.ref || !settings.showRef) return [];
   return state.ref.lines.flatMap((l) => l.parts.map((pts, i) => {
-    const place = labelPlace(l.name);
+    const place = isHomeMap(state.ref) ? LABEL_PLACES[l.name] : null;
     return {
       pts,
       color: l.boundary ? '#ffffff' : (l.color ?? '#9fb0c0'),
@@ -883,9 +881,6 @@ function refreshRideMap() {
   rideMap.setLayer('walked', walkedLines(0.6)); // first, so the map's own lines are drawn over it
   $('ride-walked').hidden = !state.walked || !state.ref;
   $('ride-walked').classList.toggle('on', !!settings.showWalked);
-  $('ride-names').hidden = !state.ref?.lines.some((l) => l.name === 'The Riddermark');
-  $('ride-names').classList.toggle('on', fanOn());
-  $('ride-names-what').textContent = fanOn() ? 'Tolkien' : 'real';
   rideMap.setLayer('ref', refLines(0.85));
   rideMap.setLabels(refPoints());
   // The SHOW button: every saved walk and ride over the map, today's only, or the bare map (the owner, 2026-11-25).
@@ -2249,7 +2244,7 @@ function renderNetwork(fit) {
   const heights = elevationAlong(state.refIndex, net.tracks.map((t) => ({ segments: heightSegs(t) })), climbOf);
   const trailFacts = (c) => {
     const h = heights.get(c.name), mins = Math.max(1, Math.round(c.length / 75 + (h?.up ?? 0) / 10));
-    const note = state.ref?.lines.some((l) => l.name === 'The Riddermark') ? TRAIL_NOTES[c.name] : null; // the owner's notes are about the home trails only
+    const note = isHomeMap(state.ref) ? TRAIL_NOTES[c.name] : null; // the owner's notes are about the home trails only
     return `${fmtDist(c.length)}${h ? ` · ${Math.round(h.low)} to ${Math.round(h.high)} m high · climbs ${Math.round(h.up)} m, drops ${Math.round(h.down)} m` : ''} · about ${mins} min on foot${note ? ` · ${note}` : ''}`;
   };
   $('coverage').hidden = !cov.length;
@@ -4234,12 +4229,6 @@ $('ride-walked').addEventListener('click', () => {
   toast(settings.showWalked
     ? 'Green: trails recorded with GPS. Dashes with no green: drawn from the old paper map only.'
     : 'GPS-recorded trails hidden', 6000);
-});
-$('ride-names').addEventListener('click', () => {
-  settings.fanNames = !settings.fanNames;
-  saveSettings();
-  refreshRideMap();
-  toast(settings.fanNames ? 'Fan edition names. Same trails, alternate names, just for fun.' : 'Real trail names.', 4000);
 });
 $('ride-show').addEventListener('click', () => {
   const now = RIDE_SHOW.includes(settings.rideShow) ? settings.rideShow : 'all';
