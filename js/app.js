@@ -24,7 +24,7 @@ import {
 
 // Numbering (the owner, 2026-11-29): a letter after the number for each release, 1.84a to 1.84z, then 1.85a, so the
 // number itself climbs slowly.
-const VERSION = '1.84k';
+const VERSION = '1.84l';
 // Where friends get the app. icons/qr.svg and icons/qr.png are this address as a
 // QR code: if it ever changes, the two pictures have to be made again.
 const SHARE_URL ='https://seeley-trail-tracker.seeley-trails.workers.dev/'; // keep in step with version.json (tools/check-release.mjs checks it)
@@ -878,6 +878,7 @@ function walkedLines(alpha) {
 }
 
 function refreshRideMap() {
+  renderPinsButton();
   rideMap.setLayer('walked', walkedLines(0.6)); // first, so the map's own lines are drawn over it
   $('ride-walked').hidden = !state.walked || !state.ref;
   $('ride-walked').classList.toggle('on', !!settings.showWalked);
@@ -897,7 +898,7 @@ function refreshRideMap() {
       ...(state.fills.get(r.id)?.fills ?? []).map((f) => ({ pts: f.pts, color, width: 2.5, dash: [2, 6] })),
     ];
   }));
-  rideMap.setPins(state.pins);
+  rideMap.setPins(shownPins());
 }
 
 const RIDE_SHOW = ['all', 'today', 'none'];
@@ -1609,7 +1610,7 @@ async function dropPin() {
   if (said.more) morePhotos({ fix, fresh, ride: pin.ride, head: said.head, desc: said.desc, attach: pin });
   await db.put('pins', pin);
   state.pins.push(pin);
-  rideMap.setPins(state.pins);
+  rideMap.setPins(shownPins());
   if (state.view === 'net') renderRides();
   toast(`Pin saved: ${pin.name}`);
 }
@@ -1711,7 +1712,7 @@ $('photo-input').addEventListener('change', async (e) => {
       return;
     }
     if (!onto) state.pins.push(pin);
-    rideMap.setPins(state.pins);
+    rideMap.setPins(shownPins());
     if (state.view === 'net') renderRides();
     const count = state.pins.filter((p) => p.photo && p.name === pin.name && Math.abs(p.lat - pin.lat) < 1e-9 && Math.abs(p.lon - pin.lon) < 1e-9).length;
     const next = await ask({
@@ -1748,7 +1749,7 @@ $('photo-input').addEventListener('change', async (e) => {
     return;
   }
   state.pins.push(pin);
-  rideMap.setPins(state.pins);
+  rideMap.setPins(shownPins());
   if (state.view === 'net') renderRides();
   if (quarry) markFound(quarry, { pin: pin.id });
   else toast(`Photo saved: ${pin.name}`);
@@ -2039,7 +2040,7 @@ $('pin-list').addEventListener('click', async (e) => {
     state.pins = state.pins.filter((p) => p !== pin);
   }
   renderRides();
-  rideMap.setPins(state.pins);
+  rideMap.setPins(shownPins());
   syncSoon();
 });
 
@@ -2224,7 +2225,7 @@ function renderNetwork(fit) {
   const focusSeg = net.segments.find((s) => s.id === state.focusSeg);
   const focus = focusSeg ? [focusSeg.points] : state.tracks.get(state.focusRide);
   netMap.setLayer('focus', focus ? focus.map((pts) => ({ pts, color: '#ffffff', width: focusSeg ? 6 : 2.5, outline: !!focusSeg })) : []);
-  netMap.setPins(state.pins);
+  netMap.setPins(shownPins());
 
   $('sys-val').textContent = systemName();
   $('sys-note').textContent = knownSystems().length > 1 ? 'Showing this system only. Tap Change to look at another one.'
@@ -4229,6 +4230,25 @@ $('ride-walked').addEventListener('click', () => {
   toast(settings.showWalked
     ? 'Green: trails recorded with GPS. Dashes with no green: drawn from the old paper map only.'
     : 'GPS-recorded trails hidden', 6000);
+});
+// The PINS button (the owner, 2026-12-01: "a toggle in the app to show or hide photos and features to clean up the map
+// aesthetics if desired"): pins and photos on, or off, on both maps. Hidden ones are all still there under My trails.
+function shownPins() { return settings.showPins === false ? [] : state.pins; }
+function renderPinsButton() {
+  const b = $('ride-pins');
+  if (!b) return; // an older page with this newer script
+  b.hidden = false;
+  b.classList.toggle('on', settings.showPins !== false);
+  $('ride-pins-what').textContent = settings.showPins === false ? 'off' : 'on';
+}
+$('ride-pins')?.addEventListener('click', () => {
+  settings.showPins = settings.showPins === false;
+  saveSettings();
+  renderPinsButton();
+  rideMap.setPins(shownPins());
+  netMap.setPins(shownPins());
+  const count = state.pins.length;
+  toast(settings.showPins === false ? `Pins and photos hidden (${count}). They are all still under My trails.` : `Pins and photos shown (${count}).`, 4000);
 });
 $('ride-show').addEventListener('click', () => {
   const now = RIDE_SHOW.includes(settings.rideShow) ? settings.rideShow : 'all';
