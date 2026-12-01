@@ -24,7 +24,7 @@ import {
 
 // Numbering (the owner, 2026-11-29): a letter after the number for each release, 1.84a to 1.84z, then 1.85a, so the
 // number itself climbs slowly.
-const VERSION = '1.84l';
+const VERSION = '1.84m';
 // Where friends get the app. icons/qr.svg and icons/qr.png are this address as a
 // QR code: if it ever changes, the two pictures have to be made again.
 const SHARE_URL ='https://seeley-trail-tracker.seeley-trails.workers.dev/'; // keep in step with version.json (tools/check-release.mjs checks it)
@@ -4214,11 +4214,23 @@ $('status').addEventListener('click', () => {
 
 $('ride-in').addEventListener('click', () => rideMap.zoom(1.5));
 $('ride-out').addEventListener('click', () => rideMap.zoom(1 / 1.5));
+// One button for the two views (the owner, 2026-12-01: "the me and all buttons can be integrated as toggles so that we have
+// one button instead of two"). Following me: a tap shows everything. Anything else (everything shown, or the map dragged
+// about): a tap goes back to me and follows again. The button says which view is on. The old ALL button stays in the page,
+// hidden, because a phone can briefly run an older copy of this script that still looks for it.
 $('ride-center').addEventListener('click', () => {
+  if (rideMap.follow && rideMap.fit()) return;
   if (!state.gpsWanted) startGps();
   rideMap.center();
 });
-$('ride-fit').addEventListener('click', () => rideMap.fit());
+if ($('ride-fit')) $('ride-fit').hidden = true;
+function showMapView(following) {
+  const b = $('ride-center');
+  b.classList.toggle('on', following);
+  b.setAttribute('aria-label', following ? 'Following me. Tap to show everything.' : 'Showing the map. Tap to centre on me and follow.');
+  if ($('ride-view-icon')) $('ride-view-icon').textContent = following ? '\u25ce' : '\u2922';
+  if ($('ride-view-what')) $('ride-view-what').textContent = following ? 'me' : 'all';
+}
 $('ride-walked').addEventListener('click', () => {
   settings.showWalked = !settings.showWalked;
   if (settings.showWalked) settings.showRef = true; // nothing to see without the map itself
@@ -4263,7 +4275,7 @@ $('ride-show').addEventListener('click', () => {
     : settings.rideShow === 'today' ? (n ? `Showing today only (${things(n)}).${key}` : 'Showing today only: nothing recorded yet today.')
       : 'Showing the map only. Your walks and rides are hidden, not deleted.', key ? 9000 : 5000);
 });
-rideMap.onFollowChange = (on) => $('ride-center').classList.toggle('on', on);
+rideMap.onFollowChange = showMapView;
 $('net-in').addEventListener('click', () => netMap.zoom(1.5));
 $('net-out').addEventListener('click', () => netMap.zoom(1 / 1.5));
 $('net-fit').addEventListener('click', () => { if (!netMap.fit(['raw', 'merged'])) netMap.fit(); });
