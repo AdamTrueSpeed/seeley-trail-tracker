@@ -24,7 +24,7 @@ import {
 
 // Numbering (the owner, 2026-11-29): a letter after the number for each release, 1.84a to 1.84z, then 1.85a, so the
 // number itself climbs slowly.
-const VERSION = '1.84h';
+const VERSION = '1.84i';
 // Where friends get the app. icons/qr.svg and icons/qr.png are this address as a
 // QR code: if it ever changes, the two pictures have to be made again.
 const SHARE_URL ='https://seeley-trail-tracker.seeley-trails.workers.dev/'; // keep in step with version.json (tools/check-release.mjs checks it)
@@ -804,31 +804,33 @@ const LABEL_PLACES = {
 // (owner, 2026-11-25: "Ensure there is a fan edition toggle to the map so we can see the updated names"). Only the words
 // change: lines, colours and lengths are the same map. Where a fan name needs a different spot from the real one, it is here.
 const FAN_PLACES = {
-  // Since 2026-12-01 the fan edition is the Tolkien edition (owner: "a new naming structure for the trail sections based on
-  // Tolkien Lore", then "Replace fan edition"): Middle-earth laid over the property, home in the north-west like the Shire,
-  // the wetlands in the south-east like the Dead Marshes. The whole perimeter walk is "There and Back Again" (his wording; it
-  // is a loop, so it has no line of its own here). Keep in step by hand with FANMAP / FANPIECE in render_trailmap_v2.py.
-  Teslin: { text: 'The Greenway' },
-  'White Pass': { text: 'The High Pass' },
-  'Moose Creek': { text: 'Anduin' },
-  'Kings Throne': { text: 'Amon Hen' },
-  Kluane: { text: 'The East\nRoad' },
-  Bucket: { text: 'Bywater' },
-  Takhini: { text: 'Nimrodel' },
-  'Maple Meadow': { text: 'Lothlórien' },
-  'To Sea Can': { text: 'Grey\nHavens' },
-  Entrance: { text: 'Bagshot Row' },
-  Hootalinqua: { text: 'Fangorn', shift: [-32, -8] },                                        // left of its line, clear of Durin's Bridge's name
-  'Little Salmon': { text: 'The Entwash' },                        // one word: beside the line, not across it
-  'Rail access': { text: 'Harad Road' },
+  // Since 2026-12-01 the fan edition is the "Middle-earth Fan Edition": the owner's own scheme, west to east from Bag End,
+  // "magical and wonder-filled" (nothing dark), each name matched to its trail. Three things differ from his written sheet,
+  // each agreed or told: The Riddermark stays on the meadow, the hunt camp is Bree (not Lake-town: no water there), and The
+  // Mirror of Galadriel is on the green tail into the wetlands, which is the trail he described, while Little Salmon keeps
+  // The Entwash. The loops (There and Back Again, The Road to Rivendell ...) have no line of their own here.
+  // Keep in step by hand with FANMAP / FANPIECE in render_trailmap_v2.py.
+  Teslin: { text: 'The Starlit Way' },
+  'White Pass': { text: 'The Great\nEast Road' },
+  'Moose Creek': { text: 'The Enchanted\nRiver' },
+  'Kings Throne': { text: 'Fangorn Forest' },
+  Kluane: { text: 'Rivendell' },
+  Bucket: { text: 'The Old Forest' },
+  Takhini: { text: 'Ithilien' },
+  'Maple Meadow': { text: 'Lothl\u00f3rien' },
+  'To Sea Can': { text: 'The Hidden\nValley' },
+  Entrance: { text: 'Hobbiton' },
+  Hootalinqua: { text: 'Mirkwood', shift: [-32, -8] },                                         // left of its line, clear of The Elf-path's name
+  'Little Salmon': { text: 'The Entwash' },                                                    // two words: the gap sits on the line, as for Little Salmon
+  'Rail access': { text: 'Grey Havens' },
 };
-// The places written on the map (not trails) under their Tolkien names.
-const FAN_POINT_NAMES = { House: 'Bag End', 'Hunt Camp': 'Henneth Annûn' };
-// The fan edition also names three of the link trails, which carry no name otherwise: each beside the middle of its link.
+// The places written on the map (not trails) under their Middle-earth names.
+const FAN_POINT_NAMES = { House: 'Bag End', 'Hunt Camp': 'Bree' };
+// The edition also names three of the link trails, which carry no name otherwise: each beside the middle of its link.
 const FAN_POINTS = [
-  { name: 'Durin\'s Bridge', lat: 44.9277398, lon: -75.8158299, shift: [10, -14], color: '#8ecbff' },
-  { name: 'Tharbad', lat: 44.9248997, lon: -75.816235, shift: [0, 14], color: '#8ecbff' },
-  { name: 'Dead Marshes', lat: 44.9262317, lon: -75.8129327, shift: [10, 16], color: '#3caa50' },
+  { name: 'The Elf-path', lat: 44.9277398, lon: -75.8158299, shift: [10, -14], color: '#8ecbff' },
+  { name: 'Nimrodel', lat: 44.9248997, lon: -75.816235, shift: [0, 14], color: '#8ecbff' },
+  { name: 'Mirror of Galadriel', lat: 44.9262317, lon: -75.8129327, shift: [10, 16], color: '#3caa50' },
 ];
 const fanOn = () => !!settings.fanNames && state.ref?.lines.some((l) => l.name === 'The Riddermark'); // only on the built-in Seeley map
 const labelPlace = (name) => (fanOn() && FAN_PLACES[name] ? { ...LABEL_PLACES[name], ...FAN_PLACES[name] } : LABEL_PLACES[name]);
