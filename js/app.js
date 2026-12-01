@@ -24,7 +24,7 @@ import {
 
 // Numbering (the owner, 2026-11-29): a letter after the number for each release, 1.84a to 1.84z, then 1.85a, so the
 // number itself climbs slowly.
-const VERSION = '1.84e';
+const VERSION = '1.84f';
 // Where friends get the app. icons/qr.svg and icons/qr.png are this address as a
 // QR code: if it ever changes, the two pictures have to be made again.
 const SHARE_URL ='https://seeley-trail-tracker.seeley-trails.workers.dev/'; // keep in step with version.json (tools/check-release.mjs checks it)
@@ -117,6 +117,8 @@ if (!settings.deviceId) {
 const state = {
   rides: [],            // ride records, oldest first
   tracks: new Map(),    // ride id -> segments [[{seg, lat, lon, alt, t, acc, spd}]]
+  altShift: new Map(),  // ride id -> metres to add to its heights so that all phones agree (see findAltShifts)
+  heightSegs: new Map(), // ride id -> its lines with that added (made when first asked for)
   fills: new Map(),     // ride id -> gaps filled along the trail map, an estimate (js/gaps.js); most rides have none
   graph: null,          // the trail map as a web of joined points, for filling gaps
   pins: [],
@@ -346,8 +348,46 @@ function updateActivity() {
 
 // ---- elevation ---------------------------------------------------------------------
 
+// Phones do not agree on what height means: an iPhone gives metres above sea level, an Android phone gives metres above
+// the GPS ellipsoid, which around here lies about 33 m lower. Outings of the two kinds must not be averaged as they are.
+// So within one trail system, outings whose typical height sits more than 20 m below the highest group are raised by the
+// difference between the two groups (the same rule as trail_heights.py on the map computer). With outings of one kind
+// only, nothing is changed. The recording itself is never altered: this is applied where heights are shown.
+function findAltShifts() {
+  state.altShift.clear();
+  state.heightSegs.clear();
+  const bySystem = new Map();
+  for (const r of state.rides) {
+    if (r.status !== 'done') continue;
+    const alts = (state.tracks.get(r.id) ?? []).flat().map((p) => p.alt).filter((a) => typeof a === 'number' && Number.isFinite(a)).sort((a, b) => a - b);
+    if (alts.length < 20) continue;
+    const key = r.system ?? '';
+    (bySystem.get(key) ?? bySystem.set(key, []).get(key)).push({ id: r.id, med: alts[alts.length >> 1] });
+  }
+  const middle = (list) => { const s = list.map((x) => x.med).sort((a, b) => a - b); return s[s.length >> 1]; };
+  for (const list of bySystem.values()) {
+    const top = Math.max(...list.map((x) => x.med));
+    const sea = list.filter((x) => x.med > top - 20), low = list.filter((x) => x.med <= top - 20);
+    if (!low.length) continue;
+    const shift = middle(sea) - middle(low);
+    for (const x of low) state.altShift.set(x.id, shift);
+  }
+}
+/** A ride's recorded lines with their heights put on the common level (see findAltShifts); the same arrays when nothing changes. */
+function heightSegs(ride) {
+  const shift = state.altShift.get(ride.id);
+  const segs = state.tracks.get(ride.id) ?? [];
+  if (!shift) return segs;
+  let out = state.heightSegs.get(ride.id);
+  if (!out) {
+    out = segs.map((seg) => seg.map((p) => (typeof p.alt === 'number' ? { ...p, alt: p.alt + shift } : p)));
+    state.heightSegs.set(ride.id, out);
+  }
+  return out;
+}
+
 /** Highest and lowest point of a saved ride, from its GPS heights (null if there are too few). */
-const elevOf = (ride) => elevationOf(state.tracks.get(ride.id) ?? []);
+const elevOf = (ride) => elevationOf(heightSegs(ride));
 
 /** How far a ride went under each trail condition: [{ cond, dist }], longest first. */
 function conditionsOfRide(ride) {
@@ -365,7 +405,7 @@ function conditionsOfRide(ride) {
 function reportLines(ride) {
   const m = methodOf(ride), elev = elevOf(ride), conds = conditionsOfRide(ride);
   const time = timeOf(ride), moving = movingOf(ride), fill = state.fills.get(ride.id);
-  const profile = profileOf(state.tracks.get(ride.id) ?? []), climb = profile.length > 4 ? climbOf(profile.map((p) => p.alt)) : null;
+  const profile = profileOf(heightSegs(ride)), climb = profile.length > 4 ? climbOf(profile.map((p) => p.alt)) : null;
   return [
     `${m.name} · ${fmtDate(ride.startedAt)} · ${byName(ride)}`,
     `Distance: ${fmtDist(distOf(ride))}`,
@@ -397,7 +437,7 @@ function suggestedName(ride, noun) {
  * over it. Null when the phone gave too few height readings or the ground is as good as flat.
  */
 function heightChart(ride) {
-  const profile = profileOf(state.tracks.get(ride.id) ?? []);
+  const profile = profileOf(heightSegs(ride));
   if (profile.length < 10) return null;
   const alts = profile.map((p) => p.alt), low = Math.min(...alts), high = Math.max(...alts), far = profile[profile.length - 1].d;
   if (!(far > 50)) return null;
@@ -701,6 +741,7 @@ async function loadAll() {
   for (const r of state.rides) state.tracks.set(r.id, fixGpsErrors(r.id, state.tracks.get(r.id), state.ref));
   // Gaps in a recording whose two ends lie on the trail map are filled along it, as an estimate (js/gaps.js).
   try { state.graph = trailGraph(state.ref); } catch (err) { console.error(err); state.graph = null; }
+  try { findAltShifts(); } catch (err) { console.error(err); state.altShift.clear(); }
   state.fills.clear();
   for (const r of state.rides) if (r.status === 'done') estimateGaps(r);
   state.walked = state.ref ? ((await db.get('kv', 'walked')) ?? null) : null;
@@ -1300,6 +1341,7 @@ async function finishRide() {
     ride.name = res.text || suggested || `${capital(noun)} ${n}`;
     ride.status = 'done';
     estimateGaps(ride);
+    try { findAltShifts(); } catch { /* heights stay as recorded */ }
     await db.put('rides', ride);
     toast(`Saved "${ride.name}"`);
   }
@@ -1707,6 +1749,7 @@ async function recoverUnfinished() {
       ride.name = named.text || ride.name || `${capital(noun)} ${n}`;
       ride.status = 'done';
       estimateGaps(ride);
+      try { findAltShifts(); } catch { /* heights stay as recorded */ }
     }
     await db.put('rides', ride);
     if (ride.status === 'done') {
@@ -2056,7 +2099,7 @@ function renderNetwork(fit) {
   const cov = coverage(state.refIndex, net.tracks);
   // Each map trail's height comes from every recorded outing beside it; the walking time is a rule of thumb
   // (4.5 km/h, plus a minute for every 10 m climbed).
-  const heights = elevationAlong(state.refIndex, net.tracks, climbOf);
+  const heights = elevationAlong(state.refIndex, net.tracks.map((t) => ({ segments: heightSegs(t) })), climbOf);
   const trailFacts = (c) => {
     const h = heights.get(c.name), mins = Math.max(1, Math.round(c.length / 75 + (h?.up ?? 0) / 10));
     return `${fmtDist(c.length)}${h ? ` · ${Math.round(h.low)} to ${Math.round(h.high)} m high · climbs ${Math.round(h.up)} m, drops ${Math.round(h.down)} m` : ''} · about ${mins} min on foot`;
