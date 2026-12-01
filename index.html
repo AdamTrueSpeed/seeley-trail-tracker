@@ -30,7 +30,7 @@
     <div class="stats">
       <div class="stat"><b id="st-speed">0</b><i>km/h</i></div>
       <div class="stat"><b id="st-dist">0.00</b><i>km</i></div>
-      <div class="stat"><b id="st-acc">--</b><i>GPS &plusmn; m</i></div>
+      <div class="stat tap" id="stat-where" role="button" aria-label="Where am I: coordinates, height and sharing my position"><b id="st-acc">--</b><i>GPS &plusmn; m &#9432;</i></div>
       <div class="stat"><b id="st-time" class="clock">0:00</b><i>time</i></div>
     </div>
     <div id="activity" class="activity" hidden>
@@ -42,6 +42,7 @@
       <button id="share-pill" class="sharepill">LOCATION SHARING: OFF</button>
       <button id="cond-pill" class="sharepill cond" hidden>TRAIL: TAP TO DESCRIBE</button>
       <button id="hunt-pill" class="sharepill hunt" hidden>HUNT</button>
+      <button id="guide-pill" class="sharepill guide" hidden></button>
       <div id="demo-flag" class="status demo" hidden>DEMO – simulated GPS</div>
       <div class="mapbtns">
         <button id="ride-in" aria-label="Zoom in">+</button>
@@ -241,6 +242,7 @@
       <small>Minimum distance moved before the next point is saved.</small>
     </div>
     <label class="toggle"><span>Pause automatically when stopped<small>No pile of dots while you wait at a junction.</small></span><input type="checkbox" id="autopause"></label>
+    <label class="toggle"><span>Satellite picture under the map<small>The trail map is drawn over a photo of the ground, kept on this phone so it works with no signal. Off gives the plain black map.</small></span><input type="checkbox" id="satellite"></label>
     <label class="toggle"><span>Tell me when I leave the trail<small>While recording, the phone buzzes once if you stay more than 20 m off every trail on the map, and says when you are back.</small></span><input type="checkbox" id="offtrail"></label>
     <label class="toggle"><span>Keep the screen on while recording<small>Needed: the phone stops giving GPS to the app when the screen turns off.</small></span><input type="checkbox" id="awake"></label>
     <label class="toggle"><span>Go dark by itself while recording<small>After this long without a touch the screen goes black and locks, but GPS keeps recording. Slide to wake it.</small></span>

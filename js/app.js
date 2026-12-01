@@ -24,7 +24,7 @@ import {
 
 // Numbering (the owner, 2026-11-29): a letter after the number for each release, 1.84a to 1.84z, then 1.85a, so the
 // number itself climbs slowly.
-const VERSION = '1.84f';
+const VERSION = '1.84g';
 // Where friends get the app. icons/qr.svg and icons/qr.png are this address as a
 // QR code: if it ever changes, the two pictures have to be made again.
 const SHARE_URL ='https://seeley-trail-tracker.seeley-trails.workers.dev/'; // keep in step with version.json (tools/check-release.mjs checks it)
@@ -495,9 +495,14 @@ async function showReport(ride, dare = false, saved = false) {
     title: saved ? `Saved: ${ride.name}` : ride.name,
     body: (saved ? `✓ Saved on this ${NATIVE ? 'phone' : 'device'}.\n` : '') + reportLines(ride)[0],
     extra: reportView(ride),
-    buttons: [{ label: 'OK', value: 'cancel', cls: 'go' }, ...(dare ? [{ label: 'CHALLENGE FRIENDS TO BEAT IT', value: 'dare', cls: 'info' }] : [])],
+    buttons: [{ label: 'OK', value: 'cancel', cls: 'go' }, ...(dare ? [{ label: 'CHALLENGE FRIENDS TO BEAT IT', value: 'dare', cls: 'info' }] : []),
+      ...(saved ? [] : [{ label: 'Save as a GPX file (for other apps)', value: 'gpx' }])],
   });
   if (res.button === 'dare') await quickDare(ride);
+  if (res.button === 'gpx') {
+    const how = await saveFile(`${ride.name.replace(/[^\w .-]+/g, '').trim() || 'walk'}.gpx`, gpxOf(ride), 'application/gpx+xml');
+    if (how === 'downloaded') toast('GPX file saved. Other trail apps and GPS units can open it.', 6000);
+  }
   if (saved) await offerSync(ride);
 }
 
@@ -716,6 +721,25 @@ function measure(segs) {
   return { dist, count, startedAt: first?.t, endedAt: last?.t, lastSeg: last?.seg ?? 0 };
 }
 
+// The satellite picture under the map (as in apps that keep a map picture on the phone, such as Avenza). It comes from
+// the cloud with the trail map, to the same phones, and is kept on the phone, so it is there with no signal.
+// Settings > "Satellite picture under the map" turns it off. Any trouble with it leaves the plain black map.
+let baseShown = null; // the stored record now on the maps (so the picture is decoded once, not at every reload)
+function showBase(rec) {
+  try {
+    // only under the map it belongs to: a different map the user loaded themself gets the plain black background
+    const want = rec && state.ref && (!rec.name || rec.name === state.ref.name) && settings.satellite !== false ? rec : null;
+    if (want === baseShown || (want && baseShown && want.data === baseShown.data)) return;
+    baseShown = want;
+    if (!want) { rideMap.setBase(null); netMap.setBase(null); return; }
+    const img = new Image();
+    img.onload = () => { if (baseShown === want) { rideMap.setBase(img, want.geo); netMap.setBase(img, want.geo); } };
+    img.src = `data:image/jpeg;base64,${want.data}`;
+  } catch (err) {
+    console.error(err);
+  }
+}
+
 async function loadAll() {
   state.rides = (await db.all('rides')).sort((a, b) => a.id - b.id);
   state.pins = (await db.all('pins')).sort((a, b) => a.t - b.t);
@@ -733,9 +757,17 @@ async function loadAll() {
         await db.put('kv', state.ref, 'reference');
         const walked = await fetch('walked.kml', { cache: 'no-store' });
         if (walked.ok) await db.put('kv', parseKml(await walked.text()), 'walked');
+        const geo = await fetch('basemap.json', { cache: 'no-store' }), jpg = await fetch('basemap.jpg', { cache: 'no-store' });
+        if (geo.ok && jpg.ok) {
+          const bytes = new Uint8Array(await jpg.arrayBuffer());
+          let bin = '';
+          for (let i = 0; i < bytes.length; i += 8000) bin += String.fromCharCode(...bytes.subarray(i, i + 8000));
+          await db.put('kv', { geo: await geo.json(), data: btoa(bin), name: state.ref.name }, 'basemap');
+        }
       }
     } catch { /* not there: no built-in map */ }
   }
+  showBase((await db.get('kv', 'basemap')) ?? null);
   state.refIndex = prepareReference(state.ref);
   // A stretch the owner confirmed was a GPS error is shown on the trail it really followed (js/fixes.js).
   for (const r of state.rides) state.tracks.set(r.id, fixGpsErrors(r.id, state.tracks.get(r.id), state.ref));
@@ -1255,6 +1287,7 @@ function onFix(fix, verdict) {
     checkHuntPlaces(fix);
     checkOffTrail(fix);
   }
+  if (state.guide) updateGuide();
   updateStats();
   updateStatus();
   updateHuntLive();
@@ -1282,6 +1315,94 @@ function checkOffTrail(fix) {
   o.told = true;
   try { navigator.vibrate?.([300, 150, 300]); } catch { /* not allowed, or no buzzer */ }
   toast('You have left the mapped trails. If this is a trail, carry on: it is being recorded.', 8000);
+}
+
+// ---- "guide me" to a pin (as in Gaia GPS and other backcountry apps) ----
+//
+// My trails > a pin or photo > Guide me: a dotted line on the map from where you are to the pin, and a yellow line of
+// text saying how far and which way. It ends by itself within 15 m of the pin, or with a tap on the text.
+const COMPASS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
+function bearingTo(from, to) {
+  const k = Math.cos((from.lat * Math.PI) / 180);
+  const deg = (Math.atan2((to.lon - from.lon) * k, to.lat - from.lat) * 180) / Math.PI;
+  return COMPASS[Math.round(((deg + 360) % 360) / 45) % 8];
+}
+function guideTo(pin) {
+  state.guide = { name: pin.head ?? pin.name, lat: pin.lat, lon: pin.lon };
+  showView('ride');
+  if (!state.gpsWanted) startGps();
+  updateGuide();
+  rideMap.fit(['guide']);
+  toast(`Guiding you to ${state.guide.name}. Tap the yellow line of text to stop.`, 6000);
+}
+function updateGuide() {
+  const g = state.guide, fix = tracker?.good ?? tracker?.lastFix;
+  if (!$('guide-pill')) return; // an older page with this newer script: no guiding until the page catches up
+  $('guide-pill').hidden = !g;
+  if (!g) { rideMap.setLayer('guide', []); return; }
+  if (!fix || Date.now() - state.fixAt > 30000) {
+    $('guide-pill').textContent = `TO ${g.name.toUpperCase()}: waiting for GPS · tap to stop`;
+    rideMap.setLayer('guide', [{ pts: [[g.lat, g.lon], [g.lat, g.lon]], color: '#ffee00', width: 3 }]);
+    return;
+  }
+  const d = haversine(fix.lat, fix.lon, g.lat, g.lon);
+  if (d < 15) {
+    try { navigator.vibrate?.([200, 100, 200]); } catch { /* no buzzer */ }
+    toast(`You have arrived: ${g.name}.`, 6000);
+    state.guide = null;
+    updateGuide();
+    return;
+  }
+  $('guide-pill').textContent = `TO ${g.name.toUpperCase()}: ${fmtDist(d)} ${bearingTo(fix, g)} · tap to stop`;
+  rideMap.setLayer('guide', [{ pts: [[fix.lat, fix.lon], [g.lat, g.lon]], color: '#ffee00', width: 3, dash: [3, 7] }]);
+}
+$('guide-pill')?.addEventListener('click', () => { state.guide = null; updateGuide(); toast('Guiding stopped.'); });
+
+// ---- "where am I?" (tap the GPS figure at the top of the Record screen) ----
+//
+// Coordinates, height, the trail you are on, and a button that sends them as a message: for telling someone exactly
+// where you are. Nothing leaves the phone unless SEND is tapped.
+async function whereAmI() {
+  const fresh = Date.now() - state.fixAt < 30000;
+  const fix = fresh ? (tracker?.good ?? tracker?.lastFix) : null;
+  if (!fix) {
+    if (!state.gpsWanted) startGps();
+    toast('No GPS position yet. Try again in a moment.', 4000);
+    return;
+  }
+  const g = state.refIndex, ti = g ? g.grid.nearest(g.proj.x(fix.lon), g.proj.y(fix.lat), 20) : -1;
+  const trail = ti >= 0 ? g.trails[ti].name : null;
+  // This phone's heights, put on the same level as the others' (see findAltShifts): the shift most of its outings got.
+  const shifts = [...state.altShift.values()], shift = !IOS && shifts.length ? shifts.sort((a, b) => a - b)[shifts.length >> 1] : 0;
+  const coords = `${fix.lat.toFixed(5)}, ${fix.lon.toFixed(5)}`;
+  const lines = [
+    `Coordinates: ${coords}`,
+    `GPS is good to about ${Math.round(fix.acc)} m here.`,
+    typeof fix.alt === 'number' ? `Height: about ${Math.round(fix.alt + shift)} m above sea level (rough).` : null,
+    trail ? `On or beside: ${trail}.` : (g ? 'Not on a mapped trail (more than 20 m from all of them).' : null),
+  ].filter(Boolean);
+  const res = await ask({
+    title: 'Where you are',
+    body: `${lines.join('\n')}\n\nSEND gives these to someone as a message with a map link, so they can find you.`,
+    buttons: [{ label: 'SEND MY POSITION', value: 'send', cls: 'info' }, { label: 'OK', value: 'cancel', cls: 'go' }],
+  });
+  if (res.button !== 'send') return;
+  await shareMessage({
+    title: 'Where I am',
+    text: `${settings.userName || 'I'} ${settings.userName ? 'is' : 'am'} here (good to about ${Math.round(fix.acc)} m)${trail ? `, on ${trail}` : ''}: ${coords}`,
+    url: `https://www.google.com/maps?q=${fix.lat.toFixed(5)},${fix.lon.toFixed(5)}`,
+  }, 'Copied. Paste it into a message.');
+}
+$('stat-where')?.addEventListener('click', whereAmI);
+
+// ---- a walk or ride as a GPX file (the format every other trail app and GPS unit reads) ----
+function gpxOf(ride) {
+  const x = (s) => String(s ?? '').replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
+  const segs = heightSegs(ride).map((seg) => `    <trkseg>\n${seg.map((p) =>
+    `      <trkpt lat="${p.lat.toFixed(6)}" lon="${p.lon.toFixed(6)}">${typeof p.alt === 'number' ? `<ele>${p.alt.toFixed(1)}</ele>` : ''}<time>${new Date(p.t).toISOString()}</time></trkpt>`).join('\n')}\n    </trkseg>`);
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Seeley Trail Tracker" xmlns="http://www.topografix.com/GPX/1/1">\n`
+    + `  <metadata><name>${x(ride.name)}</name><time>${new Date(ride.startedAt ?? ride.id).toISOString()}</time></metadata>\n`
+    + `  <trk>\n    <name>${x(ride.name)}</name>\n    <type>${x(methodOf(ride).name)}</type>\n${segs.join('\n')}\n  </trk>\n</gpx>\n`;
 }
 
 async function finishRide() {
@@ -1817,7 +1938,7 @@ function renderRides() {
       ${p.photo ? `<img class="thumb" src="${esc(p.thumb ?? '')}" alt="" data-act="view">` : '<div class="pinmark"></div>'}
       <div><div class="name">${esc(p.head ?? p.name)}</div>${p.head && p.desc ? `<div class="desc">${esc(p.desc)}</div>` : ''}
         <div class="meta"><b>${esc(byName(p))}</b> · ${fmtDate(p.t)} · ±${Math.round(p.acc)} m${ride ? ` · ${esc(rideName(ride))}` : ''}</div></div>
-      <div class="acts">${p.photo ? '<button data-act="view">View</button>' : ''}<button data-act="rename">Rename</button><button data-act="delete" class="del">Delete</button></div>`;
+      <div class="acts">${p.photo ? '<button data-act="view">View</button>' : ''}<button data-act="guide">Guide me</button><button data-act="rename">Rename</button><button data-act="delete" class="del">Delete</button></div>`;
     return li;
   }));
   $('pin-empty').hidden = state.pins.length > 0;
@@ -1871,6 +1992,10 @@ $('pin-list').addEventListener('click', async (e) => {
   if (!act || !pin) return;
   if (act === 'view') {
     await viewPhoto(pin);
+    return;
+  }
+  if (act === 'guide') {
+    guideTo(pin);
     return;
   }
   if (act === 'rename') {
@@ -2219,6 +2344,7 @@ function renderSettings() {
       ${added.has(v.key) ? '<button class="mini del" data-act="remove">Remove</button>' : `<span class="pct">${v.width.toFixed(2)} m</span>`}</li>`).join('');
   $('autopause').checked = settings.autoPause;
   $('offtrail').checked = settings.offTrail !== false;
+  if ($('satellite')) $('satellite').checked = settings.satellite !== false;
   $('awake').checked = settings.keepAwake;
   $('autodark').value = String(settings.autoDark);
   $('show-raw').checked = settings.showRaw;
@@ -3477,6 +3603,10 @@ async function refreshMap() {
     if (state.ref && state.ref.name !== fresh.name) return false;
     await db.put('kv', fresh, 'reference');
     if (map.walked) await db.put('kv', parseKml(map.walked), 'walked'); else await db.del('kv', 'walked');
+    // The satellite picture that goes under the map, if the cloud keeps one with it.
+    let geo = null;
+    try { geo = map.base && map.basegeo ? JSON.parse(map.basegeo) : null; } catch { /* no picture */ }
+    if (geo) await db.put('kv', { geo, data: map.base, name: fresh.name }, 'basemap'); else await db.del('kv', 'basemap');
     localStorage.setItem('tt-map-ver', map.ver);
     await loadAll();
     state.network = null;
@@ -3735,6 +3865,11 @@ bindSetting('mind', 'minDist');
 bindSetting('weight', 'weightKg');
 bindSetting('autopause', 'autoPause', { event: 'change' });
 bindSetting('offtrail', 'offTrail', { event: 'change' });
+$('satellite')?.addEventListener('change', async (e) => {
+  settings.satellite = e.target.checked;
+  saveSettings();
+  showBase((await db.get('kv', 'basemap')) ?? null);
+});
 bindSetting('awake', 'keepAwake', { event: 'change', after: () => setWake(!!state.current && settings.keepAwake) });
 $('autodark').addEventListener('change', (e) => {
   settings.autoDark = Number(e.target.value);

@@ -335,6 +335,8 @@ dialog input[type=text] {
 .sharepill.hunt { top: 158px; border-color: var(--warn); color: var(--warn); }
 #cond-pill[hidden] + .sharepill.hunt { top: 110px; }
 .sharepill.cond.set { border-color: var(--go); color: var(--go); }
+.sharepill.guide { top: auto; bottom: 64px; border-color: #ffee00; color: #ffee00; max-width: calc(100% - 20px); text-align: left; }
+.stat.tap { cursor: pointer; }
 .sharepill[hidden] { display: none; }
 .sharepill.friends { border-color: #ff2bd6; color: #ff2bd6; }
 .sharepill.everyone { border-color: var(--warn); color: var(--warn); }

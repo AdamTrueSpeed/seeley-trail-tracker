@@ -1,6 +1,7 @@
 // A small north-up map drawn on a canvas. No map tiles, so it works with no
 // signal: it shows lines (existing trails, saved rides, the merged network,
-// the ride in progress), pins and the rider's position on a black background.
+// the ride in progress), pins and the rider's position on a black background,
+// or over one picture of the ground kept on the phone (setBase).
 
 import { makeProjection, clamp } from './geo.js';
 
@@ -47,6 +48,21 @@ export class MapView {
       }
       return { ...l, pts: null, x, y };
     }));
+    this.redraw();
+  }
+
+  /**
+   * A picture of the ground (a satellite photo) drawn under everything else, or null for the plain black map.
+   * @param image an <img> that has loaded
+   * @param geo   { w, h, nw, ne, sw }: the picture's size in its own pixels and the [lat, lon] of three of its corners
+   */
+  setBase(image, geo) {
+    this.base = null;
+    if (image && geo) {
+      const [x0, y0] = this._xy(geo.nw[0], geo.nw[1]), [x1, y1] = this._xy(geo.ne[0], geo.ne[1]), [x2, y2] = this._xy(geo.sw[0], geo.sw[1]);
+      // world metres = [A B; C D] * picture pixel + [E F]
+      this.base = { image, A: (x1 - x0) / geo.w, C: (y1 - y0) / geo.w, B: (x2 - x0) / geo.h, D: (y2 - y0) / geo.h, E: x0, F: y0 };
+    }
     this.redraw();
   }
 
@@ -237,6 +253,16 @@ export class MapView {
     ctx.globalAlpha = 1;
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, W, H);
+    if (this.base) {
+      // The picture's own pixels are sent straight to the screen through one transform, so it turns and scales with the map.
+      const b = this.base;
+      try {
+        ctx.setTransform(s * b.A, -s * b.C, s * b.B, -s * b.D, ox + s * b.E, oy - s * b.F);
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(b.image, 0, 0);
+      } catch { this.base = null; } // a picture that will not draw must never take the map down with it
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+    }
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
 

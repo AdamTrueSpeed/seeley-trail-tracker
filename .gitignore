@@ -15,3 +15,5 @@ android-app/play-store/
 # The trail map shows a private property: kept here for the tools, never in the repository or on the website
 reference.kml
 walked.kml
+basemap.jpg
+basemap.json
