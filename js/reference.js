@@ -217,6 +217,42 @@ export function trailsAlong(prepared, segments, maxDist = 15, least = 60) {
 }
 
 /**
+ * The height of each named trail, from the GPS heights of every recorded point beside it (within 12 m): the more
+ * outings pass along a trail, the more readings are averaged at each spot and the steadier the figure.
+ * @param tracks [{ segments: [[{ lat, lon, alt }]] }]
+ * @param climb  (alts) => { up, down }  (activity.js climbOf)
+ * @returns Map of trail name -> { low, high, up, down } in metres; a trail with heights along less than 60% of it is left out
+ */
+export function elevationAlong(prepared, tracks, climb) {
+  const out = new Map();
+  if (!prepared) return out;
+  const REACH = 12, grid = new PointGrid(REACH), alts = [];
+  for (const t of tracks) {
+    for (const seg of t.segments) {
+      for (const p of seg) {
+        if (typeof p.alt !== 'number' || !Number.isFinite(p.alt)) continue;
+        grid.add(prepared.proj.x(p.lon), prepared.proj.y(p.lat), alts.length);
+        alts.push(p.alt);
+      }
+    }
+  }
+  if (!alts.length) return out;
+  for (const t of prepared.trails) {
+    const raw = [];
+    for (let m = 0; m < t.samples.length; m += 2) {
+      let sum = 0, n = 0;
+      grid.each(t.samples[m], t.samples[m + 1], REACH, (tag) => { sum += alts[tag]; n++; });
+      if (n) raw.push(sum / n);
+    }
+    if (raw.length < 5 || raw.length < 0.6 * (t.samples.length / 2)) continue;
+    // each spot averaged with its neighbours (about 20 m each way), as for a single ride
+    const smooth = raw.map((_, i) => { const a = raw.slice(Math.max(0, i - 4), i + 5); return a.reduce((s, v) => s + v, 0) / a.length; });
+    out.set(t.name, { low: Math.min(...smooth), high: Math.max(...smooth), ...climb(smooth) });
+  }
+  return out;
+}
+
+/**
  * How much of each named trail has a GPS track within `maxDist` of it.
  * @param tracks [{ segments: [[{lat, lon}]] }]
  * @returns [{ name, color, length, pct }]

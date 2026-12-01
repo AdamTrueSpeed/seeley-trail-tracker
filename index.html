@@ -126,6 +126,7 @@
       <details id="totals" hidden>
         <summary>Distance and time travelled</summary>
         <ul id="totals-list" class="coverage"></ul>
+        <p id="totals-records" class="hint"></p>
       </details>
       <!-- Hidden since 1.44: cloud sync replaced it, and it only ever worked with a send link, which still opens it (checkInvite). -->
       <details id="send-details" hidden>
@@ -240,6 +241,7 @@
       <small>Minimum distance moved before the next point is saved.</small>
     </div>
     <label class="toggle"><span>Pause automatically when stopped<small>No pile of dots while you wait at a junction.</small></span><input type="checkbox" id="autopause"></label>
+    <label class="toggle"><span>Tell me when I leave the trail<small>While recording, the phone buzzes once if you stay more than 20 m off every trail on the map, and says when you are back.</small></span><input type="checkbox" id="offtrail"></label>
     <label class="toggle"><span>Keep the screen on while recording<small>Needed: the phone stops giving GPS to the app when the screen turns off.</small></span><input type="checkbox" id="awake"></label>
     <label class="toggle"><span>Go dark by itself while recording<small>After this long without a touch the screen goes black and locks, but GPS keeps recording. Slide to wake it.</small></span>
       <select id="autodark">

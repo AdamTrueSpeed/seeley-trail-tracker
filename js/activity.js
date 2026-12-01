@@ -118,6 +118,47 @@ export function elevationOf(segments) {
   return high >= low ? { low, high, diff: high - low } : null;
 }
 
+/** GPS heights wobble by a few metres: a rise or fall only counts once it is this big. */
+const CLIMB_STEP = 3; // metres
+
+/**
+ * The height along a ride, smoothed the same way as elevationOf: [{ d, alt }] with d the metres travelled so far.
+ * The lines of a ride are joined end to end (a gap adds no distance). Empty if there are too few height readings.
+ * @param segments [[{ lat, lon, alt }]]
+ */
+export function profileOf(segments) {
+  const out = [];
+  let d = 0;
+  for (const seg of segments) {
+    const pts = seg.filter((p) => typeof p.alt === 'number' && Number.isFinite(p.alt));
+    for (let i = 0; i < pts.length; i++) {
+      if (i) {
+        const a = pts[i - 1], b = pts[i], k = Math.cos((a.lat * Math.PI) / 180);
+        d += Math.hypot((b.lat - a.lat) * 111132, (b.lon - a.lon) * 111320 * k);
+      }
+      const from = Math.max(0, i - 4), to = Math.min(pts.length, i + 5);
+      if (to - from < 5) continue;
+      let sum = 0;
+      for (let j = from; j < to; j++) sum += pts[j].alt;
+      out.push({ d, alt: sum / (to - from) });
+    }
+  }
+  return out;
+}
+
+/**
+ * Metres climbed and descended along a list of heights, ignoring wobbles smaller than CLIMB_STEP.
+ * @param alts [number]
+ * @returns { up, down }
+ */
+export function climbOf(alts) {
+  let up = 0, down = 0, ref = alts[0];
+  for (const a of alts) {
+    if (a - ref >= CLIMB_STEP) { up += a - ref; ref = a; } else if (ref - a >= CLIMB_STEP) { down += ref - a; ref = a; }
+  }
+  return { up, down };
+}
+
 // ---- calories --------------------------------------------------------------------
 
 /**

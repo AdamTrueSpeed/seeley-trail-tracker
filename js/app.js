@@ -8,10 +8,10 @@ import { buildNetwork } from './merge.js';
 import { fixGpsErrors } from './fixes.js';
 import { trailGraph, fillGaps } from './gaps.js';
 import { buildKml, buildKmz, parseKml, readKmlFile, TRAIL_COLORS } from './kml.js';
-import { prepareReference, nameSegments, coverage, overlapShare, indexConditions, conditionsAlong, conditionText, trailsAlong } from './reference.js';
+import { prepareReference, nameSegments, coverage, overlapShare, indexConditions, conditionsAlong, conditionText, trailsAlong, elevationAlong } from './reference.js';
 import { estimateWidth, widthLabel, VEHICLES, vehicleOf } from './width.js';
 import { LiveShare, newCode, cleanCode, formatCode } from './share.js';
-import { StepDetector, stepsFromDistance, watchMotion, kcalFor, kcalOfRide, effortOf, elevationOf, movingTimeOf, STOP_GAP } from './activity.js';
+import { StepDetector, stepsFromDistance, watchMotion, kcalFor, kcalOfRide, effortOf, elevationOf, profileOf, climbOf, movingTimeOf, STOP_GAP } from './activity.js';
 import { natureHunt, placesHunt, photoItem, placesReached, hintFor, foundCount, isComplete, encodeHunt, decodeHunt, REACH, NATURE_ITEMS } from './hunt.js';
 import { sendPackage, cleanTransferCode } from './transfer.js';
 import { syncNow, withRetries, newSyncCode, cleanSyncCode, forgetSync, changeSyncCode, cleanMapCode, fetchMap, mapLink } from './sync.js';
@@ -24,7 +24,7 @@ import {
 
 // Numbering (the owner, 2026-11-29): a letter after the number for each release, 1.84a to 1.84z, then 1.85a, so the
 // number itself climbs slowly.
-const VERSION = '1.84c';
+const VERSION = '1.84d';
 // Where friends get the app. icons/qr.svg and icons/qr.png are this address as a
 // QR code: if it ever changes, the two pictures have to be made again.
 const SHARE_URL ='https://seeley-trail-tracker.seeley-trails.workers.dev/'; // keep in step with version.json (tools/check-release.mjs checks it)
@@ -56,17 +56,33 @@ const SCREEN_TIP = IOS
   ? 'This iPhone would not let the app keep the screen on. While riding, set Settings > Display & Brightness > Auto-Lock to Never.'
   : 'This browser cannot keep the screen on by itself. Set your phone\'s screen timeout as long as it goes while you record.';
 // The HEADINGS a pin or a photo can be filed under (a description is written under the heading: see describePin).
-const PIN_LABELS = ['Trailhead', 'Point of interest', 'Trail marker', 'Hazard', 'Bridge', 'Intersection', 'Gate', 'Water crossing', 'Fallen tree', 'Viewpoint', 'Deer stand'];
+// "Animal sighting" and "Trail cam" (the owner, 2026-12-01) come with or without a picture, like every heading; the words
+// under them say which animal, or which camera (see PIN_HINTS).
+const PIN_LABELS = ['Trailhead', 'Point of interest', 'Animal sighting', 'Trail cam', 'Trail marker', 'Hazard', 'Bridge', 'Intersection', 'Gate', 'Water crossing', 'Fallen tree', 'Viewpoint', 'Deer stand', 'Animal tracks', 'Bench or rest spot', 'Parking'];
 const PHOTO_LABELS = [
-  'Trailhead', 'Point of interest', 'Trail marker', 'Cool sight', 'Deer stand', 'Mushroom', 'Wildlife', 'Animal tracks', 'Big tree', 'Wildflowers',
-  'Berry patch', 'Beaver dam', 'Creek or pond', 'Lookout', 'Old ruins', 'Campsite', 'Boundary marker', 'Trail damage',
+  'Trailhead', 'Point of interest', 'Animal sighting', 'Trail cam', 'Trail marker', 'Cool sight', 'Deer stand', 'Mushroom', 'Animal tracks', 'Bird', 'Big tree', 'Wildflowers',
+  'Berry patch', 'Beaver dam', 'Creek or pond', 'Lookout', 'Old ruins', 'Campsite', 'Boundary marker', 'Trail damage', 'Hazard', 'Fallen tree',
 ];
+// What to ask for under a heading: [the question, an example].
+const PIN_HINTS = {
+  'Animal sighting': ['What kind of animal, and how many?', 'e.g. White-tailed doe with two fawns'],
+  'Trail cam': ['Which camera (make or model), and which way does it face?', 'e.g. Browning Strike Force, facing north'],
+  'Animal tracks': ['Whose tracks?', 'e.g. Coyote, heading east'],
+  Bird: ['What kind of bird?', 'e.g. Pileated woodpecker'],
+  Trailhead: [null, 'e.g. Trespassing sign'],
+  Hazard: ['What is the hazard?', 'e.g. Washed-out culvert'],
+};
 // What a trail can be like underfoot. The rider picks one while recording and it sticks until changed.
+// Grouped: the kind of trail, the ground, wet and winter, the lie of the land, and what is in the way (expanded 2026-12-01).
 const CONDITIONS = [
-  'Forest trail - rocky', 'Forest trail - wet', 'Forest trail - dirt', 'Forest trail - leafy',
+  'Forest trail - dirt', 'Forest trail - leafy', 'Forest trail - rocky', 'Forest trail - roots', 'Forest trail - wet', 'Forest trail - pine needles', 'Forest trail - mossy',
   'Walking path - gravel', 'Walking path - dirt', 'Walking path - grass', 'Walking path - paved', 'Walking path - wood chips',
-  'Dry and firm', 'Grassy', 'Muddy', 'Rocky', 'Water', 'Sandy', 'Gravel', 'Roots',
-  'Rutted', 'Overgrown', 'Washed out', 'Swampy', 'Snow', 'Icy',
+  'Laneway - gravel', 'Laneway - two-track', 'Meadow - mown', 'Meadow - long grass', 'Hardwood bush', 'Cedar bush', 'Pine plantation',
+  'Dry and firm', 'Grassy', 'Sandy', 'Gravel', 'Clay', 'Rocky', 'Loose stones', 'Bedrock', 'Roots', 'Rutted',
+  'Muddy', 'Swampy', 'Standing water', 'Stream crossing', 'Water', 'Washed out', 'Boardwalk or bridge', 'Corduroy (logs)',
+  'Snow', 'Deep snow', 'Packed snow', 'Slush', 'Icy', 'Frozen ruts',
+  'Steep climb', 'Steep descent', 'Side slope', 'Flat and easy',
+  'Overgrown', 'Brushy', 'Fallen trees', 'Burrs or thorns', 'Low branches',
 ];
 const SAVED_COLOR = '#2fbf9f';
 const RAW_COLOR = '#8a97a6';
@@ -343,6 +359,7 @@ function conditionsOfRide(ride) {
 function reportLines(ride) {
   const m = methodOf(ride), elev = elevOf(ride), conds = conditionsOfRide(ride);
   const time = timeOf(ride), moving = movingOf(ride), fill = state.fills.get(ride.id);
+  const profile = profileOf(state.tracks.get(ride.id) ?? []), climb = profile.length > 4 ? climbOf(profile.map((p) => p.alt)) : null;
   return [
     `${m.name} · ${fmtDate(ride.startedAt)} · ${byName(ride)}`,
     `Distance: ${fmtDist(distOf(ride))}`,
@@ -352,6 +369,7 @@ function reportLines(ride) {
     moving > 0 ? `Average speed while moving: ${fmtSpeed(distOf(ride), moving)}` : null,
     stepsOf(ride) != null ? `Steps: ${stepsText(ride).replace(' steps', '')}` : null,
     `Calories: ${fmtKcal(kcalOf(ride))}`,
+    climb ? `Climbed: ${Math.round(climb.up)} m up, ${Math.round(climb.down)} m down` : null,
     elev ? `Highest point: ${Math.round(elev.high)} m` : 'Elevation: not enough GPS height readings',
     elev ? `Lowest point: ${Math.round(elev.low)} m` : null,
     elev ? `Elevation difference: ${Math.round(elev.diff)} m` : null,
@@ -366,6 +384,38 @@ function suggestedName(ride, noun) {
     .map((t) => t.name).filter((nm) => !/link|boundary|wetland/i.test(nm)).slice(0, 3);
   if (!names.length) return null;
   return `${names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`} ${noun}`;
+}
+
+/**
+ * The height along an outing as a small chart (distance across, metres above sea level up), with the climb written
+ * over it. Null when the phone gave too few height readings or the ground is as good as flat.
+ */
+function heightChart(ride) {
+  const profile = profileOf(state.tracks.get(ride.id) ?? []);
+  if (profile.length < 10) return null;
+  const alts = profile.map((p) => p.alt), low = Math.min(...alts), high = Math.max(...alts), far = profile.at(-1).d;
+  if (!(far > 50)) return null;
+  const climb = climbOf(alts), W = 600, H = 150, pad = 4, span = Math.max(high - low, 6);
+  const c = Object.assign(document.createElement('canvas'), { width: W, height: H, className: 'heights' });
+  const g = c.getContext('2d'), x = (d) => pad + ((W - 2 * pad) * d) / far, y = (a) => H - pad - ((H - 2 * pad - 22) * (a - low)) / span;
+  g.beginPath();
+  g.moveTo(x(0), H);
+  for (const p of profile) g.lineTo(x(p.d), y(p.alt));
+  g.lineTo(x(far), H);
+  g.closePath();
+  g.fillStyle = 'rgba(47, 191, 159, 0.28)';
+  g.fill();
+  g.beginPath();
+  profile.forEach((p, i) => (i ? g.lineTo(x(p.d), y(p.alt)) : g.moveTo(x(p.d), y(p.alt))));
+  g.strokeStyle = '#2fbf9f';
+  g.lineWidth = 3;
+  g.stroke();
+  g.fillStyle = '#c9d3dc';
+  g.font = '600 20px system-ui, sans-serif';
+  g.fillText(`Height: ${Math.round(low)} to ${Math.round(high)} m · up ${Math.round(climb.up)} m · down ${Math.round(climb.down)} m`, pad + 2, 20);
+  const wrap = document.createElement('div');
+  wrap.append(c, Object.assign(document.createElement('p'), { className: 'hint', textContent: `Height along the ${nounOf(ride)}, start to finish (${fmtDist(far)}). From the phone's GPS, so rough.` }));
+  return wrap;
 }
 
 /**
@@ -384,7 +434,7 @@ function reportView(ride) {
   const lines = reportLines(ride).slice(1);
   for (const line of lines) if (!/^(Distance|Time|Steps|Estimated):/.test(line)) more.append(el('p', null, line));
   const wrap = el('div');
-  wrap.append(grid, ...lines.filter((l) => l.startsWith('Estimated:')).map((l) => el('p', 'hint', l)), more);
+  wrap.append(grid, ...lines.filter((l) => l.startsWith('Estimated:')).map((l) => el('p', 'hint', l)), ...[heightChart(ride)].filter(Boolean), more);
   return wrap;
 }
 
@@ -1156,10 +1206,35 @@ function onFix(fix, verdict) {
   if (verdict === 'ok') {
     share.update(fix, { method: methodOf(state.current ?? { vehicle: settings.vehicle }).short, rec: tracker.state === 'recording' }).catch(() => {});
     checkHuntPlaces(fix);
+    checkOffTrail(fix);
   }
   updateStats();
   updateStatus();
   updateHuntLive();
+}
+
+// ---- "you have left the trail" (what other hiking apps call a wrong-turn alert) ----
+//
+// While an outing is being recorded on a place with a trail map: if the phone has been on a mapped trail and then stays
+// more than 20 m from every trail for 20 seconds, it buzzes and says so once, and says so again when it is back. It never
+// speaks for someone who has not been on a trail yet, or with a weak GPS. Settings > "Tell me when I leave the trail".
+const OFF_REACH = 20;      // metres from the nearest trail (the most the map's index can look)
+const OFF_AFTER = 20000;   // ms off before saying so
+function checkOffTrail(fix) {
+  const g = state.refIndex;
+  if (!g || !state.current || tracker.state !== 'recording' || settings.offTrail === false) { state.off = null; return; }
+  const o = state.off ??= { onAt: 0, since: 0, told: false };
+  if (g.grid.nearest(g.proj.x(fix.lon), g.proj.y(fix.lat), OFF_REACH) >= 0) {
+    if (o.told) toast('Back on the mapped trail.', 4000);
+    Object.assign(o, { onAt: fix.t, since: 0, told: false });
+    return;
+  }
+  if (!o.onAt || o.told || fix.acc > 12) return;
+  o.since ||= fix.t;
+  if (fix.t - o.since < OFF_AFTER) return;
+  o.told = true;
+  try { navigator.vibrate?.([300, 150, 300]); } catch { /* not allowed, or no buzzer */ }
+  toast('You have left the mapped trails. If this is a trail, carry on: it is being recorded.', 8000);
 }
 
 async function finishRide() {
@@ -1312,14 +1387,20 @@ async function describePin(o) {
     head = own.text.slice(0, 30);
     localStorage.setItem('tt-pin-heads', JSON.stringify([head, ...own0.filter((h) => h.toLowerCase() !== head.toLowerCase())].slice(0, 6)));
   }
+  const [question, example] = PIN_HINTS[head] ?? [];
   const said = await ask({
     title: head,
-    body: `Add a short description under "${head}", or leave it empty.`,
+    body: `${question ? `${question} ` : ''}Add a short description under "${head}", or leave it empty.`,
     image: o.image ?? null,
-    input: { value: o.desc ?? '', placeholder: head === 'Trailhead' ? 'e.g. Trespassing sign' : 'e.g. By the old fence' },
-    buttons: [{ label: o.photo ? 'SAVE PHOTO' : 'SAVE PIN', value: 'save', cls: 'info' }],
+    input: { value: o.desc ?? '', placeholder: example ?? 'e.g. By the old fence' },
+    // A pin can be given a picture, and a picture can be followed by more of the same thing (the owner, 2026-12-01).
+    buttons: [
+      { label: o.photo ? 'SAVE PHOTO' : 'SAVE PIN', value: 'save', cls: 'info' },
+      ...(o.rename ? [] : [{ label: o.photo ? 'SAVE + ANOTHER PHOTO' : 'SAVE + ADD A PHOTO', value: 'more' }]),
+    ],
   });
-  return { head, desc: said.button === 'save' ? said.text.slice(0, 60) : (o.desc ?? '') };
+  const kept = said.button === 'save' || said.button === 'more';
+  return { head, desc: kept ? said.text.slice(0, 60) : (o.desc ?? ''), more: said.button === 'more' };
 }
 /** The one-line name used on the map and in exports: "Trailhead - Trespassing sign". */
 const pinName = (head, desc) => (desc ? `${head} - ${desc}` : head);
@@ -1338,6 +1419,8 @@ async function dropPin() {
   });
   if (!said) return;
   Object.assign(pin, { head: said.head, desc: said.desc, name: pinName(said.head, said.desc) });
+  // "Save + add a photo": the camera opens now (it has to be straight after the tap), and the picture is put on this pin.
+  if (said.more) morePhotos({ fix, fresh, ride: pin.ride, head: said.head, desc: said.desc, attach: pin });
   await db.put('pins', pin);
   state.pins.push(pin);
   rideMap.setPins(state.pins);
@@ -1358,6 +1441,14 @@ function takePhoto(huntItem = null) {
   if (!spot) return;
   photoSpot = { ...spot, t: Date.now(), ride: state.current?.id ?? null, huntItem };
   $('photo-input').click(); // must happen inside the tap, or the phone refuses to open the camera
+}
+/**
+ * Another picture of something already described: same place, heading and words, no questions asked again.
+ * @param again { fix, fresh, ride, head, desc, attach: a pin without a picture that the first photo goes on, if any }
+ */
+function morePhotos(again) {
+  photoSpot = { fix: again.fix, fresh: again.fresh, t: Date.now(), ride: again.ride, huntItem: null, again };
+  $('photo-input').click();
 }
 
 /**
@@ -1417,6 +1508,35 @@ $('photo-input').addEventListener('change', async (e) => {
       buttons: [{ label: 'YES, FOUND IT', value: 'save', cls: 'go' }, { label: 'Throw it away', value: 'discard', cls: 'stop' }],
     })
     : null;
+  // One more picture of something already described: nothing to ask.
+  if (spot.again) {
+    URL.revokeObjectURL(preview);
+    const a = spot.again, onto = a.attach && !a.attach.photo ? a.attach : null;
+    const pin = onto ?? {
+      id: Date.now(), ride: spot.ride, by: settings.userName, head: a.head, desc: a.desc, name: pinName(a.head, a.desc),
+      lat: spot.fix.lat, lon: spot.fix.lon, alt: spot.fix.alt, acc: spot.fix.acc, t: spot.t,
+    };
+    Object.assign(pin, { photo: true, thumb: picture.thumb });
+    try {
+      await db.put('photos', { id: pin.id, type: picture.blob.type, data: await picture.blob.arrayBuffer() });
+      await db.put('pins', pin);
+    } catch {
+      notice('Could not save the photo to the phone\'s storage. Free up some space and try again.');
+      return;
+    }
+    if (!onto) state.pins.push(pin);
+    rideMap.setPins(state.pins);
+    if (state.view === 'net') renderRides();
+    const count = state.pins.filter((p) => p.photo && p.name === pin.name && Math.abs(p.lat - pin.lat) < 1e-9 && Math.abs(p.lon - pin.lon) < 1e-9).length;
+    const next = await ask({
+      title: `Photo saved: ${pin.name}`,
+      body: `${count} photo${count === 1 ? '' : 's'} of this so far. Take another of the same thing?`,
+      image: picture.thumb,
+      buttons: [{ label: 'ANOTHER PHOTO', value: 'more', cls: 'info' }, { label: 'Done', value: 'cancel', cls: 'go' }],
+    });
+    if (next.button === 'more') morePhotos({ ...a, attach: null });
+    return;
+  }
   // Any other photo: a heading, then a few words under it (see describePin).
   const said = quarry ? null : await describePin({
     photo: true, image: preview,
@@ -1432,6 +1552,8 @@ $('photo-input').addEventListener('change', async (e) => {
     photo: true, thumb: picture.thumb,
   };
   if (said) Object.assign(pin, { head: said.head, desc: said.desc });
+  // "Save + another photo": the camera opens again now, for one more picture of the same thing.
+  if (said?.more) morePhotos({ fix: spot.fix, fresh: spot.fresh, ride: spot.ride, head: said.head, desc: said.desc, attach: null });
   try {
     await db.put('photos', { id: pin.id, type: picture.blob.type, data: await picture.blob.arrayBuffer() });
     await db.put('pins', pin);
@@ -1625,6 +1747,18 @@ function renderRides() {
     <li class="${t.all ? 'all' : ''}"><span class="dot" style="background:${t.all ? '#fff' : 'var(--live)'}"></span>
       <span>${esc(t.name)} <span class="sub">${t.rides} ${t.noun ?? 'ride'}${t.rides === 1 ? '' : 's'} · moving ${fmtDur(t.moving)} · ${fmtKcal(t.kcal)}${t.steps ? ` · ${t.steps.toLocaleString()} steps` : ''}</span></span>
       <span class="pct two">${fmtDist(t.dist)}<i>${fmtDur(t.time)}</i></span></li>`).join('');
+
+  // On foot only: this week, this month, and the bests so far (other hiking apps call these your stats).
+  const onFoot = rides.filter((r) => methodOf(r).kind === 'foot');
+  const since = (days) => onFoot.filter((r) => Date.now() - (r.startedAt ?? 0) < days * 86400000).reduce((d, r) => d + distOf(r), 0);
+  const longest = onFoot.reduce((b, r) => (!b || distOf(r) > distOf(b) ? r : b), null);
+  const climbs = onFoot.map((r) => { const p = profileOf(state.tracks.get(r.id) ?? []); return { r, up: p.length > 4 ? climbOf(p.map((q) => q.alt)).up : 0 }; });
+  const steepest = climbs.reduce((b, c) => (c.up > (b?.up ?? 0) ? c : b), null);
+  $('totals-records').textContent = onFoot.length ? [
+    `On foot: ${fmtDist(since(7))} in the last 7 days, ${fmtDist(since(30))} in the last 30.`,
+    longest ? `Longest: ${fmtDist(distOf(longest))} (${longest.name}).` : '',
+    steepest?.up >= 5 ? `Most climbing: ${Math.round(steepest.up)} m (${steepest.r.name}).` : '',
+  ].filter(Boolean).join(' ') : '';
 
   $('pin-list').replaceChildren(...state.pins.map((p) => {
     const ride = state.rides.find((r) => r.id === p.ride);
@@ -1914,10 +2048,17 @@ function renderNetwork(fit) {
   $('btn-export').disabled = !net.segments.length;
 
   const cov = coverage(state.refIndex, net.tracks);
+  // Each map trail's height comes from every recorded outing beside it; the walking time is a rule of thumb
+  // (4.5 km/h, plus a minute for every 10 m climbed).
+  const heights = elevationAlong(state.refIndex, net.tracks, climbOf);
+  const trailFacts = (c) => {
+    const h = heights.get(c.name), mins = Math.max(1, Math.round(c.length / 75 + (h?.up ?? 0) / 10));
+    return `${fmtDist(c.length)}${h ? ` · ${Math.round(h.low)} to ${Math.round(h.high)} m high · climbs ${Math.round(h.up)} m, drops ${Math.round(h.down)} m` : ''} · about ${mins} min on foot`;
+  };
   $('coverage').hidden = !cov.length;
   $('coverage-list').innerHTML = cov.map((c) => `
     <li><span class="dot" style="background:${esc(c.color ?? '#9fb0c0')}"></span>
-      <span>${esc(c.name)} <span class="sub">${fmtDist(c.length)}</span></span>
+      <span>${esc(c.name)} <span class="sub">${trailFacts(c)}</span></span>
       <span class="pct ${c.pct >= 90 ? 'done' : ''}">${c.pct}%</span></li>`).join('');
 
   const named = net.branches.filter((b) => b.name !== null);
@@ -2028,6 +2169,7 @@ function renderSettings() {
       <span>${esc(v.name)} <span class="sub">${added.has(v.key) ? `${v.width.toFixed(2)} m wide · ` : ''}${esc(v.basis ?? '')}</span></span>
       ${added.has(v.key) ? '<button class="mini del" data-act="remove">Remove</button>' : `<span class="pct">${v.width.toFixed(2)} m</span>`}</li>`).join('');
   $('autopause').checked = settings.autoPause;
+  $('offtrail').checked = settings.offTrail !== false;
   $('awake').checked = settings.keepAwake;
   $('autodark').value = String(settings.autoDark);
   $('show-raw').checked = settings.showRaw;
@@ -3543,6 +3685,7 @@ bindSetting('acc', 'maxAcc');
 bindSetting('mind', 'minDist');
 bindSetting('weight', 'weightKg');
 bindSetting('autopause', 'autoPause', { event: 'change' });
+bindSetting('offtrail', 'offTrail', { event: 'change' });
 bindSetting('awake', 'keepAwake', { event: 'change', after: () => setWake(!!state.current && settings.keepAwake) });
 $('autodark').addEventListener('change', (e) => {
   settings.autoDark = Number(e.target.value);
