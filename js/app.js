@@ -24,7 +24,7 @@ import {
 
 // Numbering (the owner, 2026-11-29): a letter after the number for each release, 1.84a to 1.84z, then 1.85a, so the
 // number itself climbs slowly.
-const VERSION = '1.84d';
+const VERSION = '1.84e';
 // Where friends get the app. icons/qr.svg and icons/qr.png are this address as a
 // QR code: if it ever changes, the two pictures have to be made again.
 const SHARE_URL ='https://seeley-trail-tracker.seeley-trails.workers.dev/'; // keep in step with version.json (tools/check-release.mjs checks it)
@@ -227,10 +227,16 @@ const movingOf = (ride) => movingTimeOf(state.tracks.get(ride.id) ?? []) + (stat
 // Gaps filled along the trail map (js/gaps.js): an estimate, kept apart from the recording. It is never saved, synced or
 // used for mapping; it is drawn dotted and counted in the outing's distance, moving time and steps.
 function estimateGaps(ride) {
-  const segs = state.tracks.get(ride.id) ?? [];
-  const moving = movingTimeOf(segs);
-  const fill = segs.length > 1 ? fillGaps(segs, state.graph, methodOf(ride).kind, moving > 0 ? (ride.dist ?? 0) / (moving / 1000) : 0) : null;
-  if (fill?.fills.length) state.fills.set(ride.id, fill); else state.fills.delete(ride.id);
+  // An estimate must never be able to stop the app: whatever goes wrong here, the outing simply has no filled gaps.
+  try {
+    const segs = state.tracks.get(ride.id) ?? [];
+    const moving = movingTimeOf(segs);
+    const fill = segs.length > 1 ? fillGaps(segs, state.graph, methodOf(ride).kind, moving > 0 ? (ride.dist ?? 0) / (moving / 1000) : 0) : null;
+    if (fill?.fills.length) state.fills.set(ride.id, fill); else state.fills.delete(ride.id);
+  } catch (err) {
+    console.error(err);
+    state.fills.delete(ride.id);
+  }
 }
 /** Metres of an outing that are estimated along the trail map (0 for most). */
 const estOf = (ride) => state.fills.get(ride.id)?.metres ?? 0;
@@ -383,7 +389,7 @@ function suggestedName(ride, noun) {
   const names = trailsAlong(state.refIndex, state.tracks.get(ride.id) ?? [])
     .map((t) => t.name).filter((nm) => !/link|boundary|wetland/i.test(nm)).slice(0, 3);
   if (!names.length) return null;
-  return `${names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`} ${noun}`;
+  return `${names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`} ${noun}`;
 }
 
 /**
@@ -393,7 +399,7 @@ function suggestedName(ride, noun) {
 function heightChart(ride) {
   const profile = profileOf(state.tracks.get(ride.id) ?? []);
   if (profile.length < 10) return null;
-  const alts = profile.map((p) => p.alt), low = Math.min(...alts), high = Math.max(...alts), far = profile.at(-1).d;
+  const alts = profile.map((p) => p.alt), low = Math.min(...alts), high = Math.max(...alts), far = profile[profile.length - 1].d;
   if (!(far > 50)) return null;
   const climb = climbOf(alts), W = 600, H = 150, pad = 4, span = Math.max(high - low, 6);
   const c = Object.assign(document.createElement('canvas'), { width: W, height: H, className: 'heights' });
@@ -694,7 +700,7 @@ async function loadAll() {
   // A stretch the owner confirmed was a GPS error is shown on the trail it really followed (js/fixes.js).
   for (const r of state.rides) state.tracks.set(r.id, fixGpsErrors(r.id, state.tracks.get(r.id), state.ref));
   // Gaps in a recording whose two ends lie on the trail map are filled along it, as an estimate (js/gaps.js).
-  state.graph = trailGraph(state.ref);
+  try { state.graph = trailGraph(state.ref); } catch (err) { console.error(err); state.graph = null; }
   state.fills.clear();
   for (const r of state.rides) if (r.status === 'done') estimateGaps(r);
   state.walked = state.ref ? ((await db.get('kv', 'walked')) ?? null) : null;
@@ -4205,4 +4211,7 @@ async function checkInvite() {
 boot().catch((err) => {
   console.error(err);
   notice(`The app could not start: ${err.message}`);
+  // A version that cannot start must still be able to replace itself with a fixed one (it could not until 1.84e:
+  // the update check came after the step that failed).
+  checkForUpdate().catch(() => {});
 });

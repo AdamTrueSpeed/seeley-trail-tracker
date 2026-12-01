@@ -91,7 +91,9 @@ export function fillGaps(segments, graph, kind = 'foot', pace = 0) {
     return best < 0 ? null : { node: best, d };
   };
   for (let i = 0; i + 1 < segments.length; i++) {
-    const a = segments[i]?.at(-1), b = segments[i + 1]?.[0];
+    // (No Array.at here or anywhere in the app: an iPhone on iOS older than 15.4 does not have it, and the app then
+    // would not start on any phone holding a walk with a gap. That stopped Christianne's phone from 2026-11-29.)
+    const a = segments[i]?.[segments[i].length - 1], b = segments[i + 1]?.[0];
     if (!a || !b) continue;
     const ax = graph.proj.x(a.lon), ay = graph.proj.y(a.lat), bx = graph.proj.x(b.lon), by = graph.proj.y(b.lat);
     const chord = Math.hypot(bx - ax, by - ay), secs = (b.t - a.t) / 1000;
