@@ -24,7 +24,7 @@ import {
 
 // Numbering (the owner, 2026-11-29): a letter after the number for each release, 1.84a to 1.84z, then 1.85a, so the
 // number itself climbs slowly.
-const VERSION = '1.84i';
+const VERSION = '1.84j';
 // Where friends get the app. icons/qr.svg and icons/qr.png are this address as a
 // QR code: if it ever changes, the two pictures have to be made again.
 const SHARE_URL ='https://seeley-trail-tracker.seeley-trails.workers.dev/'; // keep in step with version.json (tools/check-release.mjs checks it)
@@ -823,6 +823,17 @@ const FAN_PLACES = {
   Hootalinqua: { text: 'Mirkwood', shift: [-32, -8] },                                         // left of its line, clear of The Elf-path's name
   'Little Salmon': { text: 'The Entwash' },                                                    // two words: the gap sits on the line, as for Little Salmon
   'Rail access': { text: 'Grey Havens' },
+};
+// What the home trails are like underfoot, in the owner's words (2026-12-01): shown with each trail under My trails >
+// "Map trails covered so far". Keys are the real trail names. (The green tail into the wetlands, "The Mirror of Galadriel",
+// is "tight, one way and can be wet": it is one of the Link trails here, which share one line of that list, so its note is
+// on the fan map's footer instead.)
+const TRAIL_NOTES = {
+  'Kings Throne': 'Easy: wide, smooth and level',
+  'White Pass': 'Moderate: rocky footing along the western stretch',
+  Bucket: 'Moderate: winding woods, rocky',
+  'Maple Meadow': 'Moderate: a scenic clearing with rocky sections underfoot',
+  'The Riddermark': 'Easy to moderate: open, easy meadow walking, reached by a short rocky climb from the hunt camp',
 };
 // The places written on the map (not trails) under their Middle-earth names.
 const FAN_POINT_NAMES = { House: 'Bag End', 'Hunt Camp': 'Bree' };
@@ -2238,7 +2249,8 @@ function renderNetwork(fit) {
   const heights = elevationAlong(state.refIndex, net.tracks.map((t) => ({ segments: heightSegs(t) })), climbOf);
   const trailFacts = (c) => {
     const h = heights.get(c.name), mins = Math.max(1, Math.round(c.length / 75 + (h?.up ?? 0) / 10));
-    return `${fmtDist(c.length)}${h ? ` · ${Math.round(h.low)} to ${Math.round(h.high)} m high · climbs ${Math.round(h.up)} m, drops ${Math.round(h.down)} m` : ''} · about ${mins} min on foot`;
+    const note = state.ref?.lines.some((l) => l.name === 'The Riddermark') ? TRAIL_NOTES[c.name] : null; // the owner's notes are about the home trails only
+    return `${fmtDist(c.length)}${h ? ` · ${Math.round(h.low)} to ${Math.round(h.high)} m high · climbs ${Math.round(h.up)} m, drops ${Math.round(h.down)} m` : ''} · about ${mins} min on foot${note ? ` · ${note}` : ''}`;
   };
   $('coverage').hidden = !cov.length;
   $('coverage-list').innerHTML = cov.map((c) => `
