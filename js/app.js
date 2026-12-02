@@ -24,7 +24,7 @@ import {
 
 // Numbering (the owner, 2026-11-29): a letter after the number for each release, 1.84a to 1.84z, then 1.85a, so the
 // number itself climbs slowly.
-const VERSION = '1.84q';
+const VERSION = '1.84r';
 // Where friends get the app. icons/qr.svg and icons/qr.png are this address as a
 // QR code: if it ever changes, the two pictures have to be made again.
 const SHARE_URL ='https://seeley-trail-tracker.seeley-trails.workers.dev/'; // keep in step with version.json (tools/check-release.mjs checks it)
@@ -830,7 +830,7 @@ const LABEL_PLACES = {
   'Lothl\u00f3rien': { shift: [6, -24] },                                                        // up a little
 };
 // What the home trails are like underfoot, in the owner's words (2026-12-01): shown with each trail under My trails >
-// "Map trails covered so far". (The green tail into the wetlands, The Mirror of Galadriel, is "tight, one way and can be
+// "Map trails covered so far". (The green tail into the wetlands, Mordor since 2026-12-02, is "tight, one way and can be
 // wet": it is one of the Link trails here, which share one line of that list, so its note is on the printed map's footer.)
 const TRAIL_NOTES = {
   'The Starlit Way': 'Easy: wide, smooth and level',
@@ -843,7 +843,7 @@ const TRAIL_NOTES = {
 const HOME_POINTS = [
   { name: 'The Elf-path', lat: 44.9277398, lon: -75.8158299, shift: [10, -14], color: '#8ecbff' },
   { name: 'Nimrodel', lat: 44.9248997, lon: -75.816235, shift: [0, 14], color: '#8ecbff' },
-  { name: 'Mirror of Galadriel', lat: 44.9262317, lon: -75.8129327, shift: [10, 16], color: '#3caa50' },
+  { name: 'Mordor', lat: 44.9262317, lon: -75.8129327, shift: [10, 16], color: '#3caa50' },
 ];
 
 /** The built-in map's place names, plus the marsh's name in the corner behind its wetland line (owner, 2026-11-25;
