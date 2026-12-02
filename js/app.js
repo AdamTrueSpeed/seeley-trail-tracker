@@ -24,7 +24,7 @@ import {
 
 // Numbering (the owner, 2026-11-29): a letter after the number for each release, 1.84a to 1.84z, then 1.85a, so the
 // number itself climbs slowly.
-const VERSION = '1.84r';
+const VERSION = '1.84s';
 // Where friends get the app. icons/qr.svg and icons/qr.png are this address as a
 // QR code: if it ever changes, the two pictures have to be made again.
 const SHARE_URL ='https://seeley-trail-tracker.seeley-trails.workers.dev/'; // keep in step with version.json (tools/check-release.mjs checks it)
@@ -798,7 +798,7 @@ async function loadAll() {
 // Keep in step by hand with FANMAP / FANPIECE in render_trailmap_v2.py (the printed "Middle-earth Fan Edition").
 const HOME_NAMES = {
   // Teslin and Kings Throne traded names on 2026-12-02 (the owner: "Swap places with The Starlit Way and Fangorn").
-  Teslin: 'Fangorn', 'White Pass': 'The Great East Road', 'Moose Creek': 'The Enchanted River', 'Kings Throne': 'The Starlit Way',
+  Teslin: 'Fangorn', 'White Pass': 'The Misty Mountains', 'Moose Creek': 'The Enchanted River', 'Kings Throne': 'The Starlit Way',
   Kluane: 'Rivendell', Bucket: 'The Old Forest', Takhini: 'Ithilien', 'Maple Meadow': 'Lothl\u00f3rien', Hootalinqua: 'Mirkwood',
   'Little Salmon': 'The Entwash', 'Rail access': 'Grey Havens', 'To Sea Can': 'Brandywine Bridge', Entrance: 'Hobbiton',
   'Hunt Camp': 'Bree', House: 'Bag End',
@@ -816,15 +816,15 @@ function homeNames(ref) {
 // otherwise the middle of the line), a shift [right, down] in screen pixels and how the words line up on that spot.
 // Placed by hand so that no name lies on a trail line (owner, 2026-11-25). Any other map is placed automatically.
 const LABEL_PLACES = {
-  'Brandywine Bridge': { text: 'Brandywine\nBridge', shift: [22, 24] },                          // the link to the sea can (was The Hidden Valley until 2026-12-02, the owner's choice): two lines, lower and right, clear of The Great East Road
-  Mirkwood: { shift: [-32, -8] },                                                                // left of its line, clear of The Elf-path's name
+  'Brandywine Bridge': { text: 'Brandywine\nBridge', shift: [22, 24] },                          // the link to the sea can (was The Hidden Valley until 2026-12-02, the owner's choice): two lines, lower and right, clear of The Misty Mountains
+Mirkwood: { shift: [-32, -8] },                                                                // left of its line, clear of The Elf-path's name
   'The Entwash': { straddle: true },                                                             // the gap between the two words sits on the trail line, so the line shows through
   Bree: { text: '' },                                                                            // the circle's trail: the place name "Bree" is already written inside it
   'Link trails': { text: '' },                                                                   // the links' own names are HOME_POINTS below
   Fangorn: { at: [44.9303302, -75.8201451], shift: [0, -26] },                                   // (the long north and east trail) above The Old Forest's name, between the two lines (the spot is the middle of The Old Forest)
   'The Riddermark': { text: 'The\nRiddermark', at: [44.9269639, -75.8143138], shift: [6, -6], align: 'left' },   // right of the bulge on the meadow's east side, clear of The Enchanted River; may run past the boundary
   'The Enchanted River': { text: 'The Enchanted\nRiver', shift: [-22, 34] },                     // two lines, left and down, clear of the wetland's edge
-  'The Great East Road': { text: 'The Great\nEast Road' },
+  'The Misty Mountains': { text: 'The Misty\nMountains' },                                       // was The Great East Road until 2026-12-02 (the owner: it is on the west side)
   Rivendell: { shift: [22, 0] },                                                                 // a little to the right
   'The Old Forest': { shift: [0, 28] },                                                          // down
   'Lothl\u00f3rien': { shift: [6, -24] },                                                        // up a little
@@ -834,7 +834,7 @@ const LABEL_PLACES = {
 // wet": it is one of the Link trails here, which share one line of that list, so its note is on the printed map's footer.)
 const TRAIL_NOTES = {
   'The Starlit Way': 'Easy: wide, smooth and level',
-  'The Great East Road': 'Moderate: rocky footing along the western stretch',
+  'The Misty Mountains': 'Moderate: rocky footing along the western stretch',
   'The Old Forest': 'Moderate: winding woods, rocky',
   'Lothl\u00f3rien': 'Moderate: a scenic clearing with rocky sections underfoot',
   'The Riddermark': 'Easy to moderate: open, easy meadow walking, reached by a short rocky climb from Bree',
