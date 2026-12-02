@@ -24,7 +24,7 @@ import {
 
 // Numbering (the owner, 2026-11-29): a letter after the number for each release, 1.84a to 1.84z, then 1.85a, so the
 // number itself climbs slowly.
-const VERSION = '1.84p';
+const VERSION = '1.84q';
 // Where friends get the app. icons/qr.svg and icons/qr.png are this address as a
 // QR code: if it ever changes, the two pictures have to be made again.
 const SHARE_URL ='https://seeley-trail-tracker.seeley-trails.workers.dev/'; // keep in step with version.json (tools/check-release.mjs checks it)
@@ -797,7 +797,8 @@ async function loadAll() {
 // suggested for a walk, "where am I") sees only the new ones. The scheme is his: west to east from Bag End, nothing dark.
 // Keep in step by hand with FANMAP / FANPIECE in render_trailmap_v2.py (the printed "Middle-earth Fan Edition").
 const HOME_NAMES = {
-  Teslin: 'The Starlit Way', 'White Pass': 'The Great East Road', 'Moose Creek': 'The Enchanted River', 'Kings Throne': 'Fangorn',
+  // Teslin and Kings Throne traded names on 2026-12-02 (the owner: "Swap places with The Starlit Way and Fangorn").
+  Teslin: 'Fangorn', 'White Pass': 'The Great East Road', 'Moose Creek': 'The Enchanted River', 'Kings Throne': 'The Starlit Way',
   Kluane: 'Rivendell', Bucket: 'The Old Forest', Takhini: 'Ithilien', 'Maple Meadow': 'Lothl\u00f3rien', Hootalinqua: 'Mirkwood',
   'Little Salmon': 'The Entwash', 'Rail access': 'Grey Havens', 'To Sea Can': 'Brandywine Bridge', Entrance: 'Hobbiton',
   'Hunt Camp': 'Bree', House: 'Bag End',
@@ -820,7 +821,7 @@ const LABEL_PLACES = {
   'The Entwash': { straddle: true },                                                             // the gap between the two words sits on the trail line, so the line shows through
   Bree: { text: '' },                                                                            // the circle's trail: the place name "Bree" is already written inside it
   'Link trails': { text: '' },                                                                   // the links' own names are HOME_POINTS below
-  'The Starlit Way': { at: [44.9303302, -75.8201451], shift: [0, -26] },                         // above The Old Forest's name, between the two lines (the spot is the middle of The Old Forest)
+  Fangorn: { at: [44.9303302, -75.8201451], shift: [0, -26] },                                   // (the long north and east trail) above The Old Forest's name, between the two lines (the spot is the middle of The Old Forest)
   'The Riddermark': { text: 'The\nRiddermark', at: [44.9269639, -75.8143138], shift: [6, -6], align: 'left' },   // right of the bulge on the meadow's east side, clear of The Enchanted River; may run past the boundary
   'The Enchanted River': { text: 'The Enchanted\nRiver', shift: [-22, 34] },                     // two lines, left and down, clear of the wetland's edge
   'The Great East Road': { text: 'The Great\nEast Road' },
@@ -832,7 +833,7 @@ const LABEL_PLACES = {
 // "Map trails covered so far". (The green tail into the wetlands, The Mirror of Galadriel, is "tight, one way and can be
 // wet": it is one of the Link trails here, which share one line of that list, so its note is on the printed map's footer.)
 const TRAIL_NOTES = {
-  'Fangorn': 'Easy: wide, smooth and level',
+  'The Starlit Way': 'Easy: wide, smooth and level',
   'The Great East Road': 'Moderate: rocky footing along the western stretch',
   'The Old Forest': 'Moderate: winding woods, rocky',
   'Lothl\u00f3rien': 'Moderate: a scenic clearing with rocky sections underfoot',
