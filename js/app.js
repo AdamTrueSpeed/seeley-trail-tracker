@@ -24,7 +24,7 @@ import {
 
 // Numbering (the owner, 2026-11-29): a letter after the number for each release, 1.84a to 1.84z, then 1.85a, so the
 // number itself climbs slowly.
-const VERSION = '1.84n';
+const VERSION = '1.84o';
 // Where friends get the app. icons/qr.svg and icons/qr.png are this address as a
 // QR code: if it ever changes, the two pictures have to be made again.
 const SHARE_URL ='https://seeley-trail-tracker.seeley-trails.workers.dev/'; // keep in step with version.json (tools/check-release.mjs checks it)
@@ -424,7 +424,7 @@ function reportLines(ride) {
   ].filter(Boolean);
 }
 
-/** A name from the trails an outing followed ("The Starlit Way, Rivendell and Fangorn Forest walk"), or null if it followed none on the map. */
+/** A name from the trails an outing followed ("The Starlit Way, Rivendell and Fangorn walk"), or null if it followed none on the map. */
 function suggestedName(ride, noun) {
   const names = trailsAlong(state.refIndex, state.tracks.get(ride.id) ?? [])
     .map((t) => t.name).filter((nm) => !/link|boundary|wetland/i.test(nm)).slice(0, 3);
@@ -797,7 +797,7 @@ async function loadAll() {
 // suggested for a walk, "where am I") sees only the new ones. The scheme is his: west to east from Bag End, nothing dark.
 // Keep in step by hand with FANMAP / FANPIECE in render_trailmap_v2.py (the printed "Middle-earth Fan Edition").
 const HOME_NAMES = {
-  Teslin: 'The Starlit Way', 'White Pass': 'The Great East Road', 'Moose Creek': 'The Enchanted River', 'Kings Throne': 'Fangorn Forest',
+  Teslin: 'The Starlit Way', 'White Pass': 'The Great East Road', 'Moose Creek': 'The Enchanted River', 'Kings Throne': 'Fangorn',
   Kluane: 'Rivendell', Bucket: 'The Old Forest', Takhini: 'Ithilien', 'Maple Meadow': 'Lothl\u00f3rien', Hootalinqua: 'Mirkwood',
   'Little Salmon': 'The Entwash', 'Rail access': 'Grey Havens', 'To Sea Can': 'The Hidden Valley', Entrance: 'Hobbiton',
   'Hunt Camp': 'Bree', House: 'Bag End',
@@ -832,7 +832,7 @@ const LABEL_PLACES = {
 // "Map trails covered so far". (The green tail into the wetlands, The Mirror of Galadriel, is "tight, one way and can be
 // wet": it is one of the Link trails here, which share one line of that list, so its note is on the printed map's footer.)
 const TRAIL_NOTES = {
-  'Fangorn Forest': 'Easy: wide, smooth and level',
+  'Fangorn': 'Easy: wide, smooth and level',
   'The Great East Road': 'Moderate: rocky footing along the western stretch',
   'The Old Forest': 'Moderate: winding woods, rocky',
   'Lothl\u00f3rien': 'Moderate: a scenic clearing with rocky sections underfoot',
