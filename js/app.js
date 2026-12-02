@@ -24,7 +24,7 @@ import {
 
 // Numbering (the owner, 2026-11-29): a letter after the number for each release, 1.84a to 1.84z, then 1.85a, so the
 // number itself climbs slowly.
-const VERSION = '1.84s';
+const VERSION = '1.84t';
 // Where friends get the app. icons/qr.svg and icons/qr.png are this address as a
 // QR code: if it ever changes, the two pictures have to be made again.
 const SHARE_URL ='https://seeley-trail-tracker.seeley-trails.workers.dev/'; // keep in step with version.json (tools/check-release.mjs checks it)
@@ -800,7 +800,7 @@ const HOME_NAMES = {
   // Teslin and Kings Throne traded names on 2026-12-02 (the owner: "Swap places with The Starlit Way and Fangorn").
   Teslin: 'Fangorn', 'White Pass': 'The Misty Mountains', 'Moose Creek': 'The Enchanted River', 'Kings Throne': 'The Starlit Way',
   Kluane: 'Rivendell', Bucket: 'The Old Forest', Takhini: 'Ithilien', 'Maple Meadow': 'Lothl\u00f3rien', Hootalinqua: 'Mirkwood',
-  'Little Salmon': 'The Entwash', 'Rail access': 'Grey Havens', 'To Sea Can': 'Brandywine Bridge', Entrance: 'Hobbiton',
+  'Little Salmon': 'The Entwash', 'Rail access': 'Grey Havens', 'To Sea Can': 'The High Pass', Entrance: 'Hobbiton',
   'Hunt Camp': 'Bree', House: 'Bag End',
 };
 /** True for the home property's map, in either set of names (The Riddermark is in both). */
@@ -816,7 +816,7 @@ function homeNames(ref) {
 // otherwise the middle of the line), a shift [right, down] in screen pixels and how the words line up on that spot.
 // Placed by hand so that no name lies on a trail line (owner, 2026-11-25). Any other map is placed automatically.
 const LABEL_PLACES = {
-  'Brandywine Bridge': { text: 'Brandywine\nBridge', shift: [22, 24] },                          // the link to the sea can (was The Hidden Valley until 2026-12-02, the owner's choice): two lines, lower and right, clear of The Misty Mountains
+  'The High Pass': { text: 'The High\nPass', shift: [22, 24] },                                  // the link to the sea can (the owner, 2026-12-02; was The Hidden Valley, then Brandywine Bridge): two lines, lower and right, clear of The Misty Mountains
 Mirkwood: { shift: [-32, -8] },                                                                // left of its line, clear of The Elf-path's name
   'The Entwash': { straddle: true },                                                             // the gap between the two words sits on the trail line, so the line shows through
   Bree: { text: '' },                                                                            // the circle's trail: the place name "Bree" is already written inside it
