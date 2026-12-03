@@ -133,6 +133,22 @@ export function buildKml(o) {
   }
   out.push('</Folder>');
 
+  // The owner's own boundary and named sections (the Property screen), when there are any.
+  const ring = (pts) => pts.map(([lat, lon]) => `${num(lon, 7)},${num(lat, 7)},0`).join(' ');
+  if (o.boundary && o.boundary.length >= 3) {
+    out.push('<Placemark><name>Property boundary</name><Style><LineStyle><color>ffffffff</color><width>2.5</width></LineStyle></Style>'
+      + `<LineString><tessellate>1</tessellate><altitudeMode>clampToGround</altitudeMode><coordinates>${ring([...o.boundary, o.boundary[0]])}</coordinates></LineString></Placemark>`);
+  }
+  if (o.sections && o.sections.length) {
+    out.push('<Folder><name>Named sections</name>');
+    for (const s of o.sections) {
+      out.push(`<Placemark><name>${esc(s.name)}</name><description>${esc(`A named section of a trail in ${o.name}.`)}</description>`
+        + '<Style><LineStyle><color>ffa8e9ff</color><width>6</width></LineStyle></Style>'
+        + `<LineString><tessellate>1</tessellate><altitudeMode>clampToGround</altitudeMode><coordinates>${ring(s.pts)}</coordinates></LineString></Placemark>`);
+    }
+    out.push('</Folder>');
+  }
+
   if (o.waypoints.length) {
     out.push('<Folder><name>Waypoints</name><open>1</open>');
     for (const p of o.waypoints) {
@@ -168,6 +184,26 @@ export function buildKml(o) {
 
   out.push('</Document>');
   out.push('</kml>');
+  return out.join('\n');
+}
+
+/**
+ * A plain trail map: named lines and places and nothing else (no walks, no times, no who-recorded-what). It is what an
+ * owner's app sends to the cloud so that the people they share their trails with have a map to open (parseKml reads it).
+ * @param o { name, lines: [{ name, color (css #rrggbb or null), parts: [[[lat, lon]]] }], points: [{ name, lat, lon }] }
+ */
+export function buildMapKml(o) {
+  const at = ([lat, lon]) => `${num(lon, 6)},${num(lat, 6)},0`;
+  const kmlColor = (css) => (/^#[0-9a-f]{6}$/i.test(css ?? '') ? `ff${css.slice(5, 7)}${css.slice(3, 5)}${css.slice(1, 3)}` : 'ffc0b09f');
+  const out = ['<?xml version="1.0" encoding="UTF-8"?>', '<kml xmlns="http://www.opengis.net/kml/2.2">', '<Document>', `<name>${esc(o.name)}</name>`];
+  for (const l of o.lines ?? []) {
+    const parts = l.parts.filter((p) => p.length > 1);
+    if (!parts.length) continue;
+    out.push(`<Placemark><name>${esc(l.name)}</name><Style><LineStyle><color>${kmlColor(l.color)}</color><width>3</width></LineStyle></Style><MultiGeometry>${
+      parts.map((p) => `<LineString><tessellate>1</tessellate><coordinates>${p.map(at).join(' ')}</coordinates></LineString>`).join('')}</MultiGeometry></Placemark>`);
+  }
+  for (const p of o.points ?? []) out.push(`<Placemark><name>${esc(p.name)}</name><Point><coordinates>${at([p.lat, p.lon])}</coordinates></Point></Placemark>`);
+  out.push('</Document>', '</kml>');
   return out.join('\n');
 }
 

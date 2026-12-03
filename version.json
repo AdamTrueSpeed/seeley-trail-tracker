@@ -1,5 +1,5 @@
 {
-  "version": "1.84t",
+  "version": "1.85a",
   "files": [
     "./",
     "index.html",
@@ -19,6 +19,7 @@
     "js/mapview.js",
     "js/merge.js",
     "js/native.js",
+    "js/property.js",
     "js/reference.js",
     "js/share.js",
     "js/sync.js",

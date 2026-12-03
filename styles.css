@@ -254,6 +254,29 @@ input[type=range] { width: 100%; height: 44px; margin: 2px 0; accent-color: var(
 .toggle.sys b { display: block; color: var(--info); font-size: 19px; overflow-wrap: anywhere; }
 .list .meta b { color: #fff; }
 
+/* ---- Property screen (1.85a) ---- */
+#prop-tip { pointer-events: none; white-space: nowrap; } /* a prompt over the map: taps go through it to the map */
+#prop-cards { display: flex; flex-direction: column; gap: 12px; }
+#prop-cards[hidden], .propwork[hidden] { display: none; }
+.propcard { background: var(--panel); border: 2px solid var(--line); border-radius: 14px; padding: 10px 14px 12px; }
+.propcard h2 { display: flex; align-items: center; gap: 10px; margin: 2px 0 8px; font-size: 19px; }
+.propcard .step { flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--info); color: #000; font-size: 16px; font-weight: 900; display: grid; place-items: center; }
+.propcard .step.done { background: var(--go); }
+.proprow { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.proprow b { color: var(--info); font-size: 20px; overflow-wrap: anywhere; }
+.propfig { margin: 0; font-size: 18px; font-weight: 800; }
+.propcard .hint { margin: 6px 0 4px; }
+.propcard .coverage { margin: 4px 0 0; }
+.propcard .coverage li.sec { padding-left: 4px; font-size: 14.5px; border-top-style: dashed; }
+.propcard .coverage li.sec .dot { border-radius: 3px; width: 10px; height: 10px; margin-left: 4px; }
+.propwork { background: var(--panel); border: 2px solid var(--info); border-radius: 14px; padding: 12px 14px; }
+.propwork > b { display: block; font-size: 19px; }
+.propwork p { margin: 6px 0 0; font-size: 16px; font-weight: 600; }
+.propwork .fig { color: var(--info); font-weight: 800; }
+.propwork .fig:empty { display: none; }
+.workbtns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+.workbtns .big { min-height: 58px; font-size: 17px; margin: 0; }
+
 details { background: var(--panel); border: 2px solid var(--line); border-radius: 14px; padding: 4px 14px; }
 details[hidden] { display: none; }
 summary { font-weight: 800; padding: 10px 0; }

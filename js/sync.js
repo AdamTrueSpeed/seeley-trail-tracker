@@ -92,6 +92,46 @@ export async function mapLink(code, set) {
 }
 
 /**
+ * Who can open the family's trail map (the Property screen's "Who can see your trails").
+ * With no `set`: reads it. With `set` ({ code } the friends' link, { pub } the public link; null turns one off): changes
+ * what is named and leaves the other as it is.
+ * @returns { code, pub, sent } (`sent`: the map in the cloud was sent by this family's own app), or null when the cloud
+ *          keeps no map for the family yet. Throws with words for the screen.
+ */
+export async function mapSharing(code, set) {
+  let res;
+  try {
+    res = await fetch(`${api()}/map/link`, {
+      cache: 'no-store', headers: { Authorization: `Bearer ${code}` },
+      ...(set === undefined ? {} : { method: 'POST', body: JSON.stringify(set) }),
+    });
+  } catch {
+    throw new Error('the connection dropped');
+  }
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(REFUSED[res.status] ?? `cloud ${res.status}`);
+  const got = await res.json();
+  return { code: got.code ?? null, pub: got.pub ?? null, sent: !!got.sent };
+}
+
+/**
+ * Send the family's own trail map (KML text made on this phone) to the cloud, so that the links have something to open;
+ * with no text, take it away again. A family whose map is kept by its map computer is refused ('kept').
+ */
+export async function sendMap(code, text) {
+  let res;
+  try {
+    res = await fetch(`${api()}/map`, { method: text ? 'PUT' : 'DELETE', cache: 'no-store', headers: { Authorization: `Bearer ${code}` }, ...(text ? { body: text } : {}) });
+  } catch {
+    throw new Error('the connection dropped');
+  }
+  if (res.status === 409) throw new Error('kept');
+  if (res.status === 413) throw new Error('the trail map is too large to share');
+  if (!res.ok) throw new Error(REFUSED[res.status] ?? `cloud ${res.status}`);
+  return (await res.json()).ver ?? null;
+}
+
+/**
  * One full exchange with the cloud.
  * @param shared { get(), set(data) } the settings every device shares (trail system name, added methods of travel)
  * @param device { id, name, v, mode } who this device is, for the family's list of connected devices
@@ -143,6 +183,7 @@ export async function syncNow(code, shared, device = null) {
       state.kvAt[item.id] = item.updated;
       if (item.id === 'prefs') shared.set(item.data ?? {});
       else if (item.id === 'branches') await db.put('kv', item.data ?? [], 'branches', { remote: true });
+      else if (item.id === 'property') await db.put('kv', item.data ?? {}, 'property', { remote: true });
       changed = true;
       return;
     }

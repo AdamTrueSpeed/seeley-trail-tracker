@@ -158,6 +158,60 @@
     </div>
   </section>
 
+  <!-- ===== Property (1.85a): the owner names the property, draws its boundary and names its trails and their sections ===== -->
+  <section class="view" id="view-prop" hidden>
+    <div class="mapwrap short">
+      <canvas id="map-prop" class="map"></canvas>
+      <div id="prop-tip" class="status ok" hidden></div>
+      <div class="mapbtns">
+        <button id="prop-in" aria-label="Zoom in">+</button>
+        <button id="prop-out" aria-label="Zoom out">&minus;</button>
+        <button id="prop-fit" aria-label="Show everything">&#10530;<small>all</small></button>
+        <button id="prop-me" aria-label="Centre on me">&#9678;<small>me</small></button>
+      </div>
+    </div>
+    <div class="panel">
+      <!-- Shown instead of the cards below while the boundary is being drawn or a section is being marked. -->
+      <div id="prop-work" class="propwork" hidden>
+        <b id="prop-work-title"></b>
+        <p id="prop-work-text"></p>
+        <p id="prop-work-fig" class="fig"></p>
+        <div id="prop-work-btns" class="workbtns"></div>
+      </div>
+      <div id="prop-cards">
+        <div class="propcard">
+          <h2><span class="step">1</span> Your property</h2>
+          <div class="proprow"><b id="prop-name"></b><button id="btn-prop-name" class="mid ghost">Change</button></div>
+          <p class="hint">The name on your map and on the file you send to Google Earth.</p>
+        </div>
+        <div class="propcard">
+          <h2><span class="step">2</span> Your boundary</h2>
+          <p id="land-val" class="propfig"></p>
+          <p id="land-note" class="hint"></p>
+          <div class="btnrow">
+            <button id="btn-land-draw" class="mid">Draw my boundary</button>
+            <button id="btn-land-clear" class="mid ghost" hidden>Remove</button>
+          </div>
+        </div>
+        <div class="propcard">
+          <h2><span class="step">3</span> Your trails</h2>
+          <p id="trail-note" class="hint"></p>
+          <ul id="prop-trails" class="coverage"></ul>
+        </div>
+        <div class="propcard" id="share-card">
+          <h2><span class="step">4</span> Who can see your trails</h2>
+          <p id="share-val" class="propfig"></p>
+          <p id="share-note" class="hint"></p>
+          <div class="btnrow">
+            <button id="btn-share-change" class="mid">Change</button>
+            <button id="btn-share-friends" class="mid ghost" hidden>Send the friends' link</button>
+            <button id="btn-share-public" class="mid ghost" hidden>Share the public link</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- ===== Scavenger hunt ===== -->
   <section class="view page" id="view-hunt" hidden>
     <h1>Challenges</h1>
@@ -310,6 +364,7 @@
 <nav class="tabs" id="tabs">
   <button data-view="ride" class="active">Record</button>
   <button data-view="net">My trails</button>
+  <button data-view="prop">Property</button>
   <button data-view="hunt">Play</button>
   <button data-view="settings">Settings</button>
 </nav>

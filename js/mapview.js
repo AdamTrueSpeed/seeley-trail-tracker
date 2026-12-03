@@ -68,8 +68,37 @@ export class MapView {
 
   setLabels(points) {
     // `shift` [right, down] in screen pixels and `color` are optional: a name placed beside a line rather than on it.
-    this.labels = points.map((p) => ({ name: p.name, xy: this._xy(p.lat, p.lon), shift: p.shift, color: p.color }));
+    this.labels = points.map((p) => ({ name: p.name, xy: this._xy(p.lat, p.lon), shift: p.shift, color: p.color, align: p.align }));
     this.redraw();
+  }
+
+  /**
+   * Round markers that can be tapped and dragged (the corners of a boundary being drawn): [{ lat, lon, label }].
+   * A drag calls onHandleMove(index, lat, lon, done); a tap calls onHandleTap(index).
+   */
+  setHandles(list) {
+    this.handles = (list ?? []).map((h) => ({ label: h.label, color: h.color, xy: this._xy(h.lat, h.lon) }));
+    this.redraw();
+  }
+
+  /** The position under a spot on the canvas (CSS pixels from its top left), or null before the map has anything on it. */
+  toLatLon(px, py) {
+    if (!this.proj) return null;
+    const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
+    return { lat: this.proj.lat(this.cy - (py - h / 2) / this.scale), lon: this.proj.lon(this.cx + (px - w / 2) / this.scale) };
+  }
+
+  /** How many metres on the ground a number of screen pixels covers at the present zoom. */
+  metres(px) { return px / this.scale; }
+
+  _handleAt(p) {
+    const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
+    let best = -1, bestD = 26; // a finger is not a pin: anything within 26 pixels counts
+    (this.handles ?? []).forEach((hd, i) => {
+      const d = Math.hypot(w / 2 + (hd.xy[0] - this.cx) * this.scale - p.x, h / 2 - (hd.xy[1] - this.cy) * this.scale - p.y);
+      if (d < bestD) { bestD = d; best = i; }
+    });
+    return best;
   }
 
   setPins(pins) {
@@ -189,12 +218,28 @@ export class MapView {
     };
     c.addEventListener('pointerdown', (e) => {
       c.setPointerCapture(e.pointerId);
-      this._pointers.set(e.pointerId, at(e));
+      const p = at(e);
+      this._pointers.set(e.pointerId, p);
+      // One finger down may turn out to be a tap, or the start of dragging a handle; a second finger makes it neither.
+      if (this._pointers.size === 1) {
+        this._down = { x: p.x, y: p.y, t: Date.now(), far: false, handle: this.onHandleMove ? this._handleAt(p) : -1 };
+      } else if (this._down) { this._down.far = true; this._down.handle = -1; }
     });
     c.addEventListener('pointermove', (e) => {
       const prev = this._pointers.get(e.pointerId);
       if (!prev) return;
       const now = at(e);
+      const down = this._down;
+      if (down && Math.hypot(now.x - down.x, now.y - down.y) > 8) down.far = true;
+      if (down && down.handle >= 0 && this._pointers.size === 1) {
+        // dragging a handle moves it, not the map
+        if (down.far) {
+          const ll = this.toLatLon(now.x, now.y);
+          if (ll) this.onHandleMove(down.handle, ll.lat, ll.lon, false);
+        }
+        this._pointers.set(e.pointerId, now);
+        return;
+      }
       if (this._pointers.size === 1) {
         if (Math.abs(now.x - prev.x) + Math.abs(now.y - prev.y) < 1) return;
         this.setFollow(false);
@@ -209,7 +254,18 @@ export class MapView {
       this._pointers.set(e.pointerId, now);
       this.redraw();
     });
-    const up = (e) => this._pointers.delete(e.pointerId);
+    const up = (e) => {
+      const had = this._pointers.delete(e.pointerId), down = this._down;
+      if (!had || this._pointers.size || !down) return;
+      this._down = null;
+      if (e.type !== 'pointerup') return;
+      const p = at(e), ll = this.toLatLon(p.x, p.y);
+      if (!ll) return;
+      if (down.handle >= 0) {
+        if (down.far) this.onHandleMove(down.handle, ll.lat, ll.lon, true);
+        else this.onHandleTap?.(down.handle);
+      } else if (!down.far && Date.now() - down.t < 700) this.onTap?.(ll.lat, ll.lon);
+    };
     c.addEventListener('pointerup', up);
     c.addEventListener('pointercancel', up);
     c.addEventListener('wheel', (e) => {
@@ -289,6 +345,12 @@ export class MapView {
       for (const l of lines) {
         if (l.x.length < 2) continue;
         trace(l.x, l.y);
+        if (l.fill) { // a closed shape (the land inside a boundary), tinted faintly under its outline
+          ctx.closePath();
+          ctx.globalAlpha = l.fillAlpha ?? 0.12;
+          ctx.fillStyle = l.fill;
+          ctx.fill();
+        }
         ctx.globalAlpha = l.alpha ?? 1;
         ctx.setLineDash((l.dash ?? []).map((d) => d * dpr));
         if (l.outline) {
@@ -345,8 +407,26 @@ export class MapView {
         }
         rows.forEach((row, i) => text(row, px, py + i * gap, 12, l.color ?? '#fff', l.labelAlign ?? 'center'));
       }
-      for (const p of this.labels) text(p.name, ox + p.xy[0] * s + (p.shift?.[0] ?? 0) * dpr, oy - p.xy[1] * s + (p.shift?.[1] ?? 0) * dpr, 12, p.color ?? '#cfd8e3');
+      for (const p of this.labels) text(p.name, ox + p.xy[0] * s + (p.shift?.[0] ?? 0) * dpr, oy - p.xy[1] * s + (p.shift?.[1] ?? 0) * dpr, 12, p.color ?? '#cfd8e3', p.align ?? 'center');
     }
+
+    (this.handles ?? []).forEach((hd) => {
+      const px = ox + hd.xy[0] * s, py = oy - hd.xy[1] * s;
+      ctx.beginPath();
+      ctx.arc(px, py, 11 * dpr, 0, 7);
+      ctx.fillStyle = hd.color ?? '#fff';
+      ctx.fill();
+      ctx.strokeStyle = '#000';
+      ctx.lineWidth = 2.5 * dpr;
+      ctx.stroke();
+      if (hd.label != null) {
+        ctx.font = `800 ${12 * dpr}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#000';
+        ctx.fillText(String(hd.label), px, py + dpr * 0.5);
+      }
+    });
 
     for (const p of this.pins) {
       // A plain pin is a yellow diamond; a photo is a cyan square with a lens dot.
