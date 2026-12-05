@@ -25,7 +25,7 @@ import {
 
 // Numbering (the owner, 2026-11-29): a letter after the number for each release, 1.84a to 1.84z, then 1.85a, so the
 // number itself climbs slowly.
-const VERSION = '1.85a';
+const VERSION = '1.85b';
 // Where friends get the app. icons/qr.svg and icons/qr.png are this address as a
 // QR code: if it ever changes, the two pictures have to be made again.
 const SHARE_URL ='https://seeley-trail-tracker.seeley-trails.workers.dev/'; // keep in step with version.json (tools/check-release.mjs checks it)
@@ -5001,6 +5001,15 @@ rideMap.onFollowChange = showMapView;
 $('net-in').addEventListener('click', () => netMap.zoom(1.5));
 $('net-out').addEventListener('click', () => netMap.zoom(1 / 1.5));
 $('net-fit').addEventListener('click', () => { if (!netMap.fit(['raw', 'merged'])) netMap.fit(); });
+// ME on My trails (the owner, 2026-12-05: "a center button as well to go back to your present location"): the map goes to
+// where you are, once, and then stays put for looking around. (An older page with this newer script has no such button.)
+$('net-me')?.addEventListener('click', () => {
+  const spot = spotNow();
+  if (!spot) return;
+  netMap.setPosition(spot.fix.lat, spot.fix.lon, spot.fix.acc, null, spot.fresh);
+  netMap.center();
+  netMap.setFollow(false);
+});
 
 // ---- an alarm when the app is pushed off the screen during a recording (web version) ----
 //
