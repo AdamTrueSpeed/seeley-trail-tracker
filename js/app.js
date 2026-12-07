@@ -14,7 +14,7 @@ import { LiveShare, newCode, cleanCode, formatCode } from './share.js';
 import { StepDetector, stepsFromDistance, watchMotion, kcalFor, kcalOfRide, effortOf, elevationOf, profileOf, climbOf, movingTimeOf, STOP_GAP } from './activity.js';
 import { natureHunt, placesHunt, photoItem, placesReached, hintFor, foundCount, isComplete, encodeHunt, decodeHunt, REACH, NATURE_ITEMS } from './hunt.js';
 import { sendPackage, cleanTransferCode } from './transfer.js';
-import { syncNow, withRetries, newSyncCode, cleanSyncCode, forgetSync, changeSyncCode, cleanMapCode, fetchMap, mapLink, mapSharing, sendMap } from './sync.js';
+import { syncNow, withRetries, newSyncCode, cleanSyncCode, forgetSync, changeSyncCode, cleanMapCode, fetchMap, mapLink, mapSharing, sendMap, findMaps } from './sync.js';
 import { haversine } from './geo.js';
 import { measureLand, landText, crossesItself, lineLength, nearestOnLine, sliceLine, labelSpot, cornersFromWalk, cleanProperty } from './property.js';
 import { NATIVE, nativeGeo, nativeSave, installShare, openAppSettings } from './native.js';
@@ -25,7 +25,7 @@ import {
 
 // Numbering (the owner, 2026-11-29): a letter after the number for each release, 1.84a to 1.84z, then 1.85a, so the
 // number itself climbs slowly.
-const VERSION = '1.85b';
+const VERSION = '1.85c';
 // Where friends get the app. icons/qr.svg and icons/qr.png are this address as a
 // QR code: if it ever changes, the two pictures have to be made again.
 const SHARE_URL ='https://seeley-trail-tracker.seeley-trails.workers.dev/'; // keep in step with version.json (tools/check-release.mjs checks it)
@@ -148,8 +148,8 @@ const rideMap = new MapView($('map-ride'));
 const netMap = new MapView($('map-net'));
 // The Property screen's map. (A phone can briefly run this script with an older page that has no such screen.)
 const propMap = $('map-prop') ? new MapView($('map-prop')) : null;
-for (const name of ['land', 'ref', 'saved']) rideMap.setLayer(name, []);
-for (const name of ['land', 'ref', 'raw', 'merged', 'focus']) netMap.setLayer(name, []);
+for (const name of ['land', 'ref', 'visit', 'saved']) rideMap.setLayer(name, []);
+for (const name of ['land', 'ref', 'visit', 'raw', 'merged', 'focus']) netMap.setLayer(name, []);
 if (propMap) for (const name of ['land', 'ref', 'tracks', 'trails', 'sections', 'pick']) propMap.setLayer(name, []);
 
 // ---- formatting -------------------------------------------------------------
@@ -754,6 +754,7 @@ async function loadAll() {
   state.tracks.clear();
   for (const r of state.rides) state.tracks.set(r.id, toSegments(await db.pointsOf(r.id)));
   state.ref = (await db.get('kv', 'reference')) ?? null;
+  state.visit = (await db.get('kv', 'visit')) ?? null; // someone else's trail map, shown beside this phone's own (showVisit)
   // The built-in trail map is no longer a file on the website (it shows a private property): it comes from the cloud, to
   // the family's devices and to friends with the map link (refreshMap). Only a copy of the app running on the map computer
   // itself still reads the two files beside it, the first time.
@@ -933,7 +934,29 @@ function sectionLabels() {
   });
 }
 /** Every name written on a map that is not a trail's own: places, the links, and the owner's sections. */
-const mapLabels = (always = false) => [...refPoints(always), ...sectionLabels()];
+const mapLabels = (always = false) => [...refPoints(always), ...sectionLabels(), ...(state.visit?.ref?.points ?? [])];
+
+/**
+ * Another owner's trail map, drawn beside this phone's own: found with "Find trails near me" or opened from a link while
+ * this phone already has a map (state.visit; see showVisit). Their trails under the names they gave them, and their
+ * boundary. It is only drawn: it names no walks and is never part of this phone's own trails or of what it shares.
+ */
+function visitLines(alpha) {
+  const v = state.visit;
+  if (!v?.ref) return [];
+  const names = v.land?.names ?? {}, ownLand = !!v.land?.boundary;
+  return [
+    ...landLines(alpha, v.land?.boundary ?? null),
+    ...v.ref.lines.filter((l) => !(ownLand && isLandLine(l))).flatMap((l) => l.parts.map((pts, i) => ({
+      pts,
+      color: l.boundary ? '#ffffff' : (l.color ?? '#9fb0c0'),
+      width: l.boundary ? 1.5 : 2,
+      dash: l.boundary ? null : [7, 5],
+      alpha: l.boundary ? alpha * 0.7 : alpha,
+      label: !l.boundary && i === 0 ? ((names[l.name] ?? l.name) || null) : null,
+    }))),
+  ];
+}
 /** The owner's section a position lies on (within `reach` metres), or null. */
 function sectionAt(lat, lon, reach = 15) {
   let best = null, bestD = reach;
@@ -957,6 +980,7 @@ function refreshRideMap() {
   $('ride-walked').classList.toggle('on', !!settings.showWalked);
   rideMap.setLayer('land', landLines());
   rideMap.setLayer('ref', refLines(0.85));
+  rideMap.setLayer('visit', visitLines(0.85));
   rideMap.setLabels(mapLabels());
   // The SHOW button: every saved walk and ride over the map, today's only, or the bare map (the owner, 2026-11-25).
   // A walk being recorded is always drawn, whatever is chosen.
@@ -2294,6 +2318,8 @@ function renderNetwork(fit) {
   netMap.setLayer('walked', walkedLines(0.45));
   netMap.setLayer('land', landLines(0.6));
   netMap.setLayer('ref', refLines(0.5));
+  netMap.setLayer('visit', visitLines(0.85));
+  renderVisitBar();
   netMap.setLabels(mapLabels());
   netMap.setLayer('raw', settings.showRaw
     ? net.tracks.flatMap((t) => t.segments.map((pts) => ({ pts, color: RAW_COLOR, width: 1.5 }))) : []);
@@ -3731,6 +3757,10 @@ setInterval(() => { if (document.visibilityState === 'visible') refreshMap(); },
 async function joinMap(text) {
   const code = cleanMapCode(text);
   if (!code) { toast('That trail map link is not complete. Ask for a new one.', 5000); return; }
+  // A phone that has trails of its own (it is on a family's cloud sync, or already holds another map) keeps them: the
+  // map from the link is shown beside them (showVisit). Only a phone with nothing else takes it as its own map.
+  const held = localStorage.getItem('tt-map-code');
+  if (cloud.code || (state.ref && held !== code)) { await showVisit({ code, from: 'link' }); return; }
   localStorage.setItem('tt-map-code', code);
   localStorage.removeItem('tt-ref-removed');
   const had = !!state.ref;
@@ -4552,7 +4582,8 @@ async function landCancel() {
 //   private  both links off: only the phones on the family's own cloud sync have the map
 //   friends  the friends' link works: whoever is sent it
 //   public   the public link works too: it is meant to be posted anywhere, and can be turned off without the friends' one
-// There is no list of public maps anywhere: "public" means anyone who has the link.
+// Since 1.85c a public map is also listed for people nearby ("Find trails near me", further down); until then "public"
+// meant only anyone who has the link.
 // A family whose map is kept by its map computer (tools/push-map.mjs) shares that. Any other owner's map exists only as
 // recordings on their phones, so their app sends a plain copy of it (ownMapKml) while sharing is on, and takes it away
 // again when they go back to private.
@@ -4572,6 +4603,7 @@ async function loadSharing(force = false) {
     sharing.at = Date.now();
     // remembered, so that a map sent by this app is kept up to date without asking the cloud each time
     if (sharing.state?.sent && sharingMode() !== 'private') localStorage.setItem('tt-map-sent', '1'); else localStorage.removeItem('tt-map-sent');
+    await listOwnPlace();
   } catch (err) {
     sharing.error = err.message;
   }
@@ -4599,7 +4631,7 @@ function renderShareCard() {
     note = {
       private: 'Only the phones on your own cloud sync have your trail map.',
       friends: 'Whoever you send the friends\' link to gets your trail map: the trails, their names and your boundary. Never your walks, pins, photos or where you are.',
-      public: 'Anyone who has the public link gets your trail map: the trails, their names and your boundary. Never your walks, pins, photos or where you are. The friends\' link works as well.',
+      public: 'Anyone using this app near your trails can find your trail map with "Find trails near me", and anyone who has the public link gets it: the trails, their names and your boundary. Never your walks, pins, photos or where you are. The friends\' link works as well.',
     }[mode];
   }
   $('share-val').textContent = val;
@@ -4670,14 +4702,14 @@ async function changeSharing() {
     buttons: [
       { label: 'PRIVATE: my family only', value: 'private', cls: cls('private') },
       { label: 'FRIENDS: people I send the link', value: 'friends', cls: cls('friends') },
-      { label: 'PUBLIC: anyone with the link', value: 'public', cls: cls('public') },
+      { label: 'PUBLIC: anyone nearby can find it', value: 'public', cls: cls('public') },
       { label: 'Cancel', value: 'cancel' },
     ],
   });
   const pick = res.button;
   if (pick === 'cancel' || pick === now) return;
   const sure = {
-    public: ['Make your trail map public?', 'Anyone who has the public link will be able to see your trails, their names and your boundary, and so will anyone they pass it to. You can go back to private at any time; a map already on someone\'s phone stays there.', 'MAKE IT PUBLIC'],
+    public: ['Make your trail map public?', 'Your trail map will be listed, by its name and roughly where it is, for anyone using this app nearby ("Find trails near me"). They, and anyone who has the public link, will be able to see your trails, their names and your boundary. You can go back to private at any time; a map already on someone\'s phone stays there.', 'MAKE IT PUBLIC'],
     private: ['Make your trail map private?', 'Both links stop working, for everyone who has them. A map already on someone\'s phone stays there but gets no more updates. Next time you share, new links are made.', 'MAKE IT PRIVATE'],
   }[pick];
   if (sure) {
@@ -4691,6 +4723,7 @@ async function changeSharing() {
       if (sharing.state?.sent) await sendMap(cloud.code, null); // the copy this app sent is taken out of the cloud again
       localStorage.removeItem('tt-map-up');
       localStorage.removeItem('tt-map-sent');
+      localStorage.removeItem('tt-map-place');
     } else {
       if (!sharing.state || sharing.state.sent) {
         localStorage.removeItem('tt-map-up');
@@ -4699,6 +4732,7 @@ async function changeSharing() {
       const cur = await mapSharing(cloud.code);
       if (!cur) throw new Error('the cloud has no map to share');
       await mapSharing(cloud.code, { code: cur.code ?? newSyncCode(), pub: pick === 'public' ? (cur.pub ?? newSyncCode()) : null });
+      localStorage.removeItem('tt-map-place'); // a public map is listed for people nearby: loadSharing sends its name and place
       syncSoon(); // so the names, sections and boundary that go with the map are in the cloud too
     }
     await loadSharing(true);
@@ -4709,6 +4743,150 @@ async function changeSharing() {
   }
   renderShareCard();
 }
+
+// ---- find trails near me; someone else's map beside your own (1.85c) ----
+//
+// The owner, 2026-12-05: "an option to find other public or friend shared trails if you aren't close to them"; asked
+// whether public maps should be findable by anyone nearby in the app, he chose "Yes, build it" (2026-12-07).
+//   - An owner who chooses PUBLIC is listed: the app tells the cloud what the map is called and roughly where it is
+//     (ownPlace, to about 100 m). Private and friends-only maps are never listed.
+//   - FIND TRAILS NEAR ME (My trails) asks the cloud for public maps within 150 km of the phone (its position rounded to
+//     about a kilometre, not kept), and adds the maps this phone was sent by link.
+//   - The one picked is drawn beside the phone's own trails (state.visit, kv 'visit'), one at a time, until removed.
+
+/** Where this owner's trails are, for the list of public maps: the middle of the boundary, else of the map, else of the walks. */
+function ownPlace() {
+  let pts = state.property.boundary ?? [];
+  if (!pts.length) pts = (state.refKept?.lines ?? []).flatMap((l) => l.parts.flat());
+  if (!pts.length) pts = doneRides().filter((r) => !r.system).flatMap((r) => (state.tracks.get(r.id) ?? []).flat().map((p) => [p.lat, p.lon]));
+  if (!pts.length) return null;
+  let s = Infinity, n = -Infinity, w = Infinity, e = -Infinity;
+  for (const p of pts) { s = Math.min(s, p[0]); n = Math.max(n, p[0]); w = Math.min(w, p[1]); e = Math.max(e, p[1]); }
+  const r3 = (v) => Math.round(v * 1000) / 1000;
+  return { title: homeName(), lat: r3((s + n) / 2), lon: r3((w + e) / 2) };
+}
+/** While the map is public: keep its name and place in the cloud's list in step (a renamed property, a first boundary). */
+async function listOwnPlace() {
+  if (sharingMode() !== 'public' || mapIsBorrowed()) return;
+  const place = ownPlace();
+  if (!place) return;
+  const mark = `${place.title}|${place.lat}|${place.lon}`;
+  if (localStorage.getItem('tt-map-place') === mark) return;
+  try {
+    await mapSharing(cloud.code, { place });
+    localStorage.setItem('tt-map-place', mark);
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+const COMPASS8 = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
+function wayTo(from, to) {
+  const rad = Math.PI / 180;
+  const y = Math.sin((to.lon - from.lon) * rad) * Math.cos(to.lat * rad);
+  const x = Math.cos(from.lat * rad) * Math.sin(to.lat * rad) - Math.sin(from.lat * rad) * Math.cos(to.lat * rad) * Math.cos((to.lon - from.lon) * rad);
+  return COMPASS8[Math.round(((Math.atan2(y, x) / rad + 360) % 360) / 45) % 8];
+}
+
+function redrawVisit() {
+  refreshRideMap();
+  if (state.view === 'net') renderNetwork(false); else renderVisitBar();
+}
+function renderVisitBar() {
+  if (!$('visit-bar')) return; // an older page with this newer script
+  const v = state.visit;
+  $('visit-bar').hidden = !v;
+  if (!v) return;
+  $('visit-name').textContent = v.name;
+  $('visit-note').textContent = v.from === 'link' ? 'A trail map you were sent. It is drawn beside your own trails.' : 'A public trail map. It is drawn beside your own trails.';
+}
+
+/** Fetch another owner's map by its link code and draw it beside this phone's own. @returns true if it is now shown */
+async function showVisit(entry) {
+  toast('Fetching the trail map…', 20000);
+  const map = await fetchMap({ mapCode: entry.code });
+  if (!map) { toast('That trail map could not be fetched. Its owner may have made it private, or there is no signal.', 8000); return false; }
+  let ref;
+  try { ref = parseKml(map.reference); } catch { ref = null; }
+  const first = ref?.lines.find((l) => l.parts[0]?.length)?.parts[0][0];
+  if (!first) { toast('That trail map has no trails in it yet.', 6000); return false; }
+  state.visit = { code: entry.code, name: entry.title || ref.name || 'Trail map', ver: map.ver, ref, land: map.land ? cleanProperty(map.land) : null, from: entry.from, lat: first[0], lon: first[1] };
+  await db.put('kv', state.visit, 'visit');
+  // remembered, so that a map sent by link is offered again under FIND TRAILS NEAR ME after it is taken off the map
+  const known = ((await db.get('kv', 'visits')) ?? []).filter((k) => k.code !== entry.code);
+  known.unshift({ code: entry.code, title: state.visit.name, lat: first[0], lon: first[1], from: entry.from });
+  await db.put('kv', known.slice(0, 30), 'visits');
+  showView('net');
+  redrawVisit();
+  netMap.setFollow(false);
+  netMap.fit(['visit']);
+  toast(`${state.visit.name} is on your map now, beside your own trails. "Remove" under the map takes it off again.`, 8000);
+  return true;
+}
+async function stopVisit() {
+  if (!state.visit) return;
+  const name = state.visit.name;
+  state.visit = null;
+  await db.del('kv', 'visit');
+  redrawVisit();
+  toast(`${name} is off your map. Find it again with FIND TRAILS NEAR ME.`, 6000);
+}
+/** A newer copy of the map being visited, if its owner changed it. Quietly: a failure leaves the one on the phone. */
+async function refreshVisit() {
+  const v = state.visit;
+  if (!v || !navigator.onLine || state.current) return;
+  const map = await fetchMap({ mapCode: v.code }, v.ver);
+  if (!map || state.visit !== v) return;
+  try {
+    state.visit = { ...v, ver: map.ver, ref: parseKml(map.reference), land: map.land ? cleanProperty(map.land) : null };
+    await db.put('kv', state.visit, 'visit');
+    redrawVisit();
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+async function findTrails() {
+  if (!navigator.onLine) { toast(NEEDS_SIGNAL, 5000); return; }
+  const spot = spotNow();
+  if (!spot) return;
+  if (!localStorage.getItem('tt-near-ok')) {
+    const ok = await ask({
+      title: 'Find trails near you?',
+      body: 'The app asks the Seeley cloud for public trail maps near where you are now. Your position is rounded to about a kilometre for this, and it is not kept.\n\nMaps that friends sent you by link are listed too.',
+      focus: false,
+      buttons: [{ label: 'FIND TRAILS', value: 'yes', cls: 'go' }, { label: 'Cancel', value: 'cancel' }],
+    });
+    if (ok.button !== 'yes') return;
+    localStorage.setItem('tt-near-ok', '1');
+  }
+  toast('Looking…', 20000);
+  let found = [], failed = null;
+  try { found = await findMaps(spot.fix.lat, spot.fix.lon); } catch (err) { failed = err.message; }
+  toast('', 1);
+  const mine = new Set([sharing.state?.pub, sharing.state?.code, localStorage.getItem('tt-map-code')].filter(Boolean));
+  const sent = ((await db.get('kv', 'visits')) ?? []).filter((k) => k.from === 'link');
+  const list = [
+    ...sent.map((k) => ({ ...k, km: haversine(spot.fix.lat, spot.fix.lon, k.lat, k.lon) / 1000, tag: 'sent to you' })),
+    ...found.filter((m) => !sent.some((k) => k.code === m.code)).map((m) => ({ ...m, from: 'public', tag: 'public' })),
+  ].filter((m) => !mine.has(m.code)).sort((a, b) => a.km - b.km);
+  const far = (m) => (m.km < 1 ? 'under 1 km away' : `${m.km < 10 ? m.km.toFixed(1) : Math.round(m.km)} km ${wayTo(spot.fix, m)}`);
+  const label = (m, i) => `${i + 1}. ${m.title} · ${far(m)}${m.from === 'link' ? ' · sent to you' : ''}${state.visit?.code === m.code ? ' · on your map now' : ''}`;
+  const labels = list.map(label);
+  const res = await ask({
+    title: list.length ? 'Trails near you' : 'No trails found near you',
+    body: (failed ? `The cloud could not be asked for public maps (${failed}). ` : '')
+      + (list.length ? 'Tap one to put it on your map, beside your own trails. One is shown at a time.'
+        : 'There are no public trail maps within 150 km of you yet, and no maps have been sent to this phone by link.\n\nAn owner makes a map public on the Property tab, under "Who can see your trails".'),
+    chips: labels, pick: true, focus: false,
+    buttons: [...(state.visit ? [{ label: `Take ${state.visit.name} off my map`, value: 'off' }] : []), { label: list.length ? 'Cancel' : 'OK', value: 'cancel' }],
+  });
+  if (res.button === 'off') { await stopVisit(); return; }
+  const pick = res.button === 'chip' ? list[labels.indexOf(res.text)] : null;
+  if (pick) await showVisit({ code: pick.code, title: pick.title, from: pick.from });
+}
+$('btn-near')?.addEventListener('click', findTrails);
+$('btn-visit-off')?.addEventListener('click', stopVisit);
 
 if ($('btn-share-change')) {
   $('btn-share-change').addEventListener('click', changeSharing);
@@ -5127,7 +5305,7 @@ async function boot() {
   window.addEventListener('hashchange', checkInvite); // the link was tapped while the app was already open
   await checkInvite();
   await offerFamilySharing(); // once, and only on a phone that has family cloud sync and is still private
-  runSync().then(refreshMap); // nothing unless cloud sync is on (or, for the map, a friend's map link was opened)
+  runSync().then(refreshMap).then(refreshVisit, () => {}); // nothing unless cloud sync is on (or, for the map, a friend's map link was opened)
   refreshChallenges().then(checkInbox, () => {}); // nothing unless a challenge is under way or a friend has sent one
 }
 

@@ -95,6 +95,9 @@
         <label id="show-ref-wrap"><input type="checkbox" id="show-ref"><span class="key ref"></span>Trail map</label>
       </div>
       <div class="toggle sys"><span><small>Trail system</small><b id="sys-val"></b><small id="sys-note"></small></span><button id="btn-sys" class="mid ghost">Change</button></div>
+      <!-- 1.85c: public trail maps near where you are, and maps sent to you; the one picked is drawn beside your own. -->
+      <div id="visit-bar" class="toggle sys" hidden><span><small>Also on your map</small><b id="visit-name"></b><small id="visit-note"></small></span><button id="btn-visit-off" class="mid ghost">Remove</button></div>
+      <button id="btn-near" class="big info">FIND TRAILS NEAR ME</button>
       <div id="net-stats" class="netstats"></div>
       <button id="btn-export" class="big go">EXPORT TO GOOGLE EARTH (.KML)</button>
       <button id="btn-share" class="big ghost" hidden>SHARE THE FILE…</button>

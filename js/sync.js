@@ -115,6 +115,23 @@ export async function mapSharing(code, set) {
 }
 
 /**
+ * Public trail maps near a place ("Find trails near me"). The position is rounded to about a kilometre before it is
+ * sent, and the cloud does not keep it. Needs no code.
+ * @returns [{ title, km, lat, lon, code }] nearest first; `code` opens that map (fetchMap({ mapCode })). Throws with words for the screen.
+ */
+export async function findMaps(lat, lon) {
+  let res;
+  try {
+    res = await fetch(`${api()}/near`, { method: 'POST', cache: 'no-store', body: JSON.stringify({ lat: Math.round(lat * 100) / 100, lon: Math.round(lon * 100) / 100 }) });
+  } catch {
+    throw new Error('the connection dropped');
+  }
+  if (!res.ok) throw new Error(REFUSED[res.status] ?? `cloud ${res.status}`);
+  const maps = (await res.json()).maps;
+  return Array.isArray(maps) ? maps.filter((m) => m && typeof m.code === 'string' && typeof m.title === 'string') : [];
+}
+
+/**
  * Send the family's own trail map (KML text made on this phone) to the cloud, so that the links have something to open;
  * with no text, take it away again. A family whose map is kept by its map computer is refused ('kept').
  */
