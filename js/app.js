@@ -11,7 +11,7 @@ import { buildKml, buildKmz, buildMapKml, parseKml, readKmlFile, TRAIL_COLORS } 
 import { prepareReference, nameSegments, coverage, overlapShare, indexConditions, conditionsAlong, conditionText, trailsAlong, elevationAlong } from './reference.js';
 import { estimateWidth, widthLabel, VEHICLES, vehicleOf } from './width.js';
 import { LiveShare, newCode, cleanCode, formatCode } from './share.js';
-import { StepDetector, stepsFromDistance, watchMotion, kcalFor, kcalOfRide, effortOf, elevationOf, profileOf, climbOf, movingTimeOf, STOP_GAP } from './activity.js';
+import { StepDetector, stepsFromDistance, watchMotion, kcalFor, kcalOfRide, effortOf, elevationOf, profileOf, climbOf, movingTimeOf, stepsWithBlind, STOP_GAP } from './activity.js';
 import { natureHunt, placesHunt, photoItem, placesReached, hintFor, foundCount, isComplete, encodeHunt, decodeHunt, REACH, NATURE_ITEMS } from './hunt.js';
 import { sendPackage, cleanTransferCode } from './transfer.js';
 import { syncNow, withRetries, newSyncCode, cleanSyncCode, forgetSync, changeSyncCode, cleanMapCode, fetchMap, mapLink, mapSharing, sendMap, findMaps } from './sync.js';
@@ -25,7 +25,7 @@ import {
 
 // Numbering (the owner, 2026-11-29): a letter after the number for each release, 1.84a to 1.84z, then 1.85a, so the
 // number itself climbs slowly.
-const VERSION = '1.85c';
+const VERSION = '1.85d';
 // Where friends get the app. icons/qr.svg and icons/qr.png are this address as a
 // QR code: if it ever changes, the two pictures have to be made again.
 const SHARE_URL ='https://seeley-trail-tracker.seeley-trails.workers.dev/'; // keep in step with version.json (tools/check-release.mjs checks it)
@@ -302,7 +302,7 @@ const fmtClock = (ms) => {
 const fmtStopwatch = (ms) => fmtClock(ms).replace(/^0:0?/, '');
 
 // While a ride is being recorded.
-const activity = { detector: null, stopMotion: null, sensor: false, kcal: 0, moving: 0 };
+const activity = { detector: null, stopMotion: null, sensor: false, kcal: 0, moving: 0, blind: 0, motionAt: 0 };
 
 /** Start counting for the current ride. Call straight after the tap that starts it (iPhones only allow the motion-sensor question then). */
 async function startActivity(ride) {
@@ -312,10 +312,14 @@ async function startActivity(ride) {
   activity.sensor = false;
   if (methodOf(ride).kind !== 'foot') return;
   const detector = new StepDetector();
-  if (!ride.stepsEstimated) detector.count = ride.steps ?? 0;
+  // a ride being continued: what the sensor itself had counted, and the metres it did not see (stepsWithBlind)
+  detector.count = ride.stepsCounted ?? (ride.stepsEstimated ? 0 : (ride.steps ?? 0));
+  activity.blind = ride.stepsBlind ?? 0;
+  activity.motionAt = 0;
   activity.detector = detector;
   activity.stopMotion = await watchMotion((x, y, z, t) => {
     activity.sensor = true; // the phone has a working motion sensor
+    activity.motionAt = Date.now();
     if (tracker.state === 'recording') detector.feed(x, y, z, t);
   });
 }
@@ -331,8 +335,17 @@ function noteSteps(ride) {
   // No detector means the counting has already been stopped (FINISH): the figure noted last stands. Reading the stopped
   // detector here used to crash FINISH on every phone with a motion sensor, so walks were never saved (2026-11-21).
   if (methodOf(ride).kind !== 'foot' || !activity.detector) return;
-  ride.stepsEstimated = !activity.sensor;
-  ride.steps = activity.sensor ? activity.detector.count : stepsFromDistance(tracker.dist);
+  if (!activity.sensor) {
+    ride.stepsEstimated = true;
+    ride.steps = stepsFromDistance(tracker.dist);
+    return;
+  }
+  // The sensor goes quiet when the phone's screen is off: those stretches are filled in from their length.
+  const fair = stepsWithBlind(activity.detector.count, tracker.dist, activity.blind);
+  ride.stepsCounted = activity.detector.count;
+  ride.stepsBlind = Math.round(activity.blind);
+  ride.steps = fair.steps;
+  ride.stepsEstimated = fair.estimated;
 }
 
 function updateActivity() {
@@ -1370,6 +1383,8 @@ function onPoint(p, newSeg) {
   seg.push(p);
   if (prev) { // moving time and calories for the stretch just covered (a long gap means a stop, which is not counted)
     const dt = (p.t - prev.t) / 1000;
+    // on foot, a stretch covered with no motion reading in the last few seconds was not seen by the step counter
+    if (activity.detector && Date.now() - (activity.motionAt ?? 0) > 4000) activity.blind = (activity.blind ?? 0) + haversine(prev.lat, prev.lon, p.lat, p.lon);
     if (dt > 0 && dt <= STOP_GAP) {
       activity.moving += dt * 1000;
       activity.kcal += kcalFor(effortOf(methodOf(ride)), (p.spd ?? 0) * 3.6, dt, settings.weightKg);

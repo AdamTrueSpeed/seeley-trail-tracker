@@ -48,6 +48,23 @@ export class StepDetector {
 export const stepsFromDistance = (metres) => Math.round(metres / STRIDE);
 
 /**
+ * The steps of a walk whose motion sensor did not see all of it. A phone stops sending motion readings to the app when
+ * its screen goes off, so a walk with the phone locked in a pocket was counted as a handful of steps (the owner,
+ * 2026-12-08: 80 steps for 2.7 km). The stretches walked with no readings (`blindM`) are filled in from their length,
+ * at the walker's own stride when the sensor saw enough of the walk to tell it, else the average one. And whatever
+ * was counted, a walk cannot have a stride longer than 1.6 m: then the whole figure is taken from the distance.
+ * @returns { steps, estimated } `estimated`: part or all of it comes from distance, not from the sensor
+ */
+export function stepsWithBlind(counted, totalM, blindM) {
+  const blind = Math.min(Math.max(0, blindM), totalM), seen = totalM - blind;
+  const own = counted >= 100 && seen >= 150 ? seen / counted : null;
+  const stride = own && own >= 0.5 && own <= 1.0 ? own : STRIDE;
+  const steps = counted + Math.round(blind / stride);
+  if (totalM >= 100 && steps < totalM / 1.6) return { steps: stepsFromDistance(totalM), estimated: true };
+  return { steps, estimated: blind >= 20 };
+}
+
+/**
  * Start listening to the phone's motion sensor. iPhones ask the user first,
  * and only allow the question straight after a tap. Resolves with a function
  * that stops listening, or null if the sensor is not available or was refused.
