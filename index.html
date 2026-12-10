@@ -194,12 +194,22 @@
         <div id="prop-work-btns" class="workbtns"></div>
       </div>
       <div id="prop-cards">
+        <!-- 1.85f, the trail editor: every trail system can be worked on here, not only the home property. -->
+        <div class="toggle sys" id="ed-sys"><span><small>Trail editor: working on</small><b id="ed-sys-val"></b><small id="ed-sys-note"></small></span><button id="btn-ed-sys" class="mid ghost">Change</button></div>
+        <button id="btn-ed-new" class="big info">NEW TRAIL SYSTEM</button>
         <div class="propcard">
-          <h2><span class="step">1</span> Your property</h2>
+          <h2><span class="step">1</span> <span id="ed-name-head">Your property</span></h2>
           <div class="proprow"><b id="prop-name"></b><button id="btn-prop-name" class="mid ghost">Change</button></div>
-          <p class="hint">The name on your map and on the file you send to Google Earth.</p>
+          <p class="hint" id="ed-name-note">The name on your map and on the file you send to Google Earth.</p>
+          <details id="ed-walks-details">
+            <summary id="ed-walks-sum">Walks and rides in it</summary>
+            <p class="hint">A walk filed in the wrong place? Move it to the trail system it belongs to. The walk itself is not changed.</p>
+            <ul id="ed-walks" class="coverage"></ul>
+            <div class="btnrow"><button id="btn-ed-bring" class="mid ghost">Bring in a walk from another trail system</button></div>
+          </details>
+          <div class="btnrow"><button id="btn-ed-remove" class="mid ghost" hidden>Remove this trail system</button></div>
         </div>
-        <div class="propcard">
+        <div class="propcard" id="land-card">
           <h2><span class="step">2</span> Your boundary</h2>
           <p id="land-val" class="propfig"></p>
           <p id="land-note" class="hint"></p>
@@ -209,12 +219,16 @@
           </div>
         </div>
         <div class="propcard">
-          <h2><span class="step">3</span> Your trails</h2>
+          <h2><span class="step">3</span> <span id="ed-trails-head">Your trails</span></h2>
           <p id="trail-note" class="hint"></p>
           <ul id="prop-trails" class="coverage"></ul>
+          <div id="ed-hidden-wrap" hidden>
+            <p class="hint">Removed from this trail system (drawn as grey dots on the map above). The recorded walks are untouched.</p>
+            <ul id="ed-hidden" class="coverage"></ul>
+          </div>
         </div>
         <div class="propcard" id="share-card">
-          <h2><span class="step">4</span> Who can see your trails</h2>
+          <h2><span class="step">4</span> <span id="ed-share-head">Who can see your trails</span></h2>
           <p id="share-val" class="propfig"></p>
           <p id="share-note" class="hint"></p>
           <div class="btnrow">
@@ -379,7 +393,7 @@
 <nav class="tabs" id="tabs">
   <button data-view="ride" class="active">Record</button>
   <button data-view="net">My trails</button>
-  <button data-view="prop">Property</button>
+  <button data-view="prop">Editor</button>
   <button data-view="hunt">Play</button>
   <button data-view="settings">Settings</button>
 </nav>

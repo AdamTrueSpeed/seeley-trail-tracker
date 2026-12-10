@@ -149,6 +149,43 @@ export async function sendMap(code, text) {
 }
 
 /**
+ * The trail systems this family shares one by one (1.85f): each is a small map of its own in the cloud, with a friends'
+ * link and a public link, apart from the family's main trail map.
+ * @returns [{ sys, code, pub, title }]. Throws with words for the screen.
+ */
+export async function systemMaps(code) {
+  let res;
+  try {
+    res = await fetch(`${api()}/sysmap`, { cache: 'no-store', headers: { Authorization: `Bearer ${code}` } });
+  } catch {
+    throw new Error('the connection dropped');
+  }
+  if (!res.ok) throw new Error(REFUSED[res.status] ?? `cloud ${res.status}`);
+  const maps = (await res.json()).maps;
+  return Array.isArray(maps) ? maps.filter((m) => m && typeof m.sys === 'string') : [];
+}
+
+/**
+ * Change one trail system's shared map. `how`: 'put' sends it ({ kml, land, title, lat, lon }), 'links' sets its two
+ * links ({ code, pub }; null turns one off), 'delete' takes it out of the cloud. Throws with words for the screen.
+ */
+export async function systemMap(code, sys, how, body) {
+  let res;
+  try {
+    res = await fetch(`${api()}/sysmap/${sys}`, {
+      method: { put: 'PUT', links: 'POST', delete: 'DELETE' }[how], cache: 'no-store', headers: { Authorization: `Bearer ${code}` },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+  } catch {
+    throw new Error('the connection dropped');
+  }
+  if (res.status === 413) throw new Error('the trail map is too large to share');
+  if (res.status === 404) throw new Error('the cloud has no map for this trail system');
+  if (!res.ok) throw new Error(REFUSED[res.status] ?? `cloud ${res.status}`);
+  return res.json();
+}
+
+/**
  * One full exchange with the cloud.
  * @param shared { get(), set(data) } the settings every device shares (trail system name, added methods of travel)
  * @param device { id, name, v, mode } who this device is, for the family's list of connected devices
@@ -201,6 +238,7 @@ export async function syncNow(code, shared, device = null) {
       if (item.id === 'prefs') shared.set(item.data ?? {});
       else if (item.id === 'branches') await db.put('kv', item.data ?? [], 'branches', { remote: true });
       else if (item.id === 'property') await db.put('kv', item.data ?? {}, 'property', { remote: true });
+      else if (item.id === 'trailedit') await db.put('kv', item.data ?? {}, 'trailedit', { remote: true });
       changed = true;
       return;
     }

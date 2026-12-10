@@ -15,7 +15,8 @@ const VERSION = 3; // 2 added the photos store, 3 the outbox
 // Stores whose records are shared through the cloud, and what a record is called there.
 const SHARED = { rides: 'ride', pins: 'pin' };
 // Two single values are shared too: the branch names, and the property (its boundary, trail names and sections).
-const SHARED_KV = ['branches', 'property'];
+// Since 1.85f a third: the trail editor's record (js/trailedit.js). An older app neither sends nor takes it.
+const SHARED_KV = ['branches', 'property', 'trailedit'];
 const kindOf = (store, key) => SHARED[store] ?? (store === 'kv' && SHARED_KV.includes(key) ? 'kv' : null);
 const note = (outbox, kind, id, updated, deleted) => outbox.put({ kind, id: String(id), updated, deleted }, `${kind}:${id}`);
 
@@ -103,6 +104,8 @@ export const db = {
     req.onsuccess = () => { if (req.result?.length) note(outbox, 'kv', 'branches', 1, false); };
     const land = kv.get('property');
     land.onsuccess = () => { if (land.result) note(outbox, 'kv', 'property', 1, false); };
+    const edit = kv.get('trailedit');
+    edit.onsuccess = () => { if (edit.result) note(outbox, 'kv', 'trailedit', 1, false); };
   }),
 
   addPoint: (p) => tx('points', 'readwrite', (s) => s.add(p)),

@@ -1,5 +1,5 @@
 {
-  "version": "1.85e",
+  "version": "1.85f",
   "files": [
     "./",
     "index.html",
@@ -24,6 +24,7 @@
     "js/share.js",
     "js/sync.js",
     "js/tracker.js",
+    "js/trailedit.js",
     "js/transfer.js",
     "js/width.js",
     "icons/icon-180.png",

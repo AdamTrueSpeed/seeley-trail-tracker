@@ -14,9 +14,10 @@ import { LiveShare, newCode, cleanCode, formatCode } from './share.js';
 import { StepDetector, stepsFromDistance, watchMotion, kcalFor, kcalOfRide, effortOf, elevationOf, profileOf, climbOf, movingTimeOf, stepsWithBlind, STOP_GAP } from './activity.js';
 import { natureHunt, placesHunt, photoItem, placesReached, hintFor, foundCount, isComplete, encodeHunt, decodeHunt, REACH, NATURE_ITEMS } from './hunt.js';
 import { sendPackage, cleanTransferCode } from './transfer.js';
-import { syncNow, withRetries, newSyncCode, cleanSyncCode, forgetSync, changeSyncCode, cleanMapCode, fetchMap, mapLink, mapSharing, sendMap, findMaps } from './sync.js';
+import { syncNow, withRetries, newSyncCode, cleanSyncCode, forgetSync, changeSyncCode, cleanMapCode, fetchMap, mapLink, mapSharing, sendMap, findMaps, systemMaps, systemMap } from './sync.js';
 import { haversine } from './geo.js';
 import { measureLand, landText, crossesItself, lineLength, nearestOnLine, sliceLine, labelSpot, cornersFromWalk, cleanProperty } from './property.js';
+import { cleanEdits, newSystemId, applyEdits, CUT_END } from './trailedit.js';
 import { NATIVE, nativeGeo, nativeSave, installShare, openAppSettings } from './native.js';
 import {
   CHALLENGE_KINDS, countsFor, newChallengeId, dayOf, addDays, lastDayOf, inChallenge, isOver, dayLabel, totalsByDay, standings, winnerOf,
@@ -25,7 +26,7 @@ import {
 
 // Numbering (the owner, 2026-11-29): a letter after the number for each release, 1.84a to 1.84z, then 1.85a, so the
 // number itself climbs slowly.
-const VERSION = '1.85e';
+const VERSION = '1.85f';
 // Where friends get the app. icons/qr.svg and icons/qr.png are this address as a
 // QR code: if it ever changes, the two pictures have to be made again.
 const SHARE_URL ='https://seeley-trail-tracker.seeley-trails.workers.dev/'; // keep in step with version.json (tools/check-release.mjs checks it)
@@ -135,6 +136,7 @@ const state = {
   property: { names: {}, sections: [], boundary: null }, // the owner's own names, sections and boundary (the Property screen)
   guestLand: { names: {}, sections: [], boundary: null }, // the same from an owner who shared their map with this phone (a friends' or public link)
   shown: { names: {}, sections: [], boundary: null },     // what the maps show: this phone's own over the sharing owner's (showLand)
+  edits: { systems: [], cuts: [], hidden: [], secSys: {} }, // the trail editor's record (js/trailedit.js)
   view: 'ride',
   goodAt: 0,           // when the last usable fix arrived (wall clock)
   fixAt: 0,
@@ -792,6 +794,7 @@ async function loadAll() {
   showBase((await db.get('kv', 'basemap')) ?? null);
   state.property = cleanProperty(await db.get('kv', 'property'));
   state.guestLand = cleanProperty(await db.get('kv', 'mapland'));
+  state.edits = cleanEdits(await db.get('kv', 'trailedit'));
   showLand();
   // The map as it is kept (old names, for the one fix below that knows a trail by its old name), then as it is used.
   const kept = state.refKept = state.ref;
@@ -1236,7 +1239,28 @@ function knownSystems() {
     const p = state.tracks.get(r.id)?.[0]?.[0];
     out.push({ name: r.system, place: r.place ?? 'trail', lat: p?.lat, lon: p?.lon });
   }
+  // and those made on purpose in the trail editor that have no outing yet (1.85f)
+  for (const s of state.edits.systems) if (!out.some((o) => o.name === s.name)) out.push({ name: s.name, place: s.place, empty: true });
   return out;
+}
+
+/** Keep the trail editor's record (and pass it on through cloud sync). */
+async function saveEdits() {
+  state.edits = cleanEdits(state.edits);
+  await db.put('kv', state.edits, 'trailedit');
+  state.network = null;
+  state.lastKml = null;
+  syncSoon();
+}
+/** The lasting id of a trail system other than home (it survives a rename); made the first time it is needed. */
+async function systemIdOf(name, place = 'trail') {
+  let s = state.edits.systems.find((x) => x.name === name);
+  if (!s) {
+    s = { id: newSystemId(), name, place: knownSystems().find((k) => k.name === name)?.place ?? place };
+    state.edits.systems.push(s);
+    await saveEdits();
+  }
+  return s.id;
 }
 
 /** The system being looked at on the My trails screen: null means home. */
@@ -1329,8 +1353,12 @@ async function beginRide() {
   saveSettings();
   // Far from every trail system this phone knows? Then ask what this outing belongs to (see whichSystem).
   const here = Date.now() - state.fixAt < 60000 ? (tracker.good ?? tracker.lastFix) : null;
-  const where = here ? await whichSystem(here, vehicle.noun ?? 'ride') : null;
+  // A trail system made in the trail editor with "my next walk starts it" takes this outing, wherever it starts (1.85f).
+  const waiting = settings.nextSystem && knownSystems().find((s) => !s.home && s.name === settings.nextSystem);
+  if (settings.nextSystem) { delete settings.nextSystem; saveSettings(); }
+  const where = waiting ? { system: waiting.name, place: waiting.place } : (here ? await whichSystem(here, vehicle.noun ?? 'ride') : null);
   if (where === 'cancel') return;
+  if (waiting) toast(`This ${vehicle.noun ?? 'ride'} goes into ${waiting.name}.`, 5000);
   const ride = setMethod({
     id: Date.now(), name: '', by: settings.userName,
     startedAt: Date.now(), endedAt: Date.now(), status: 'recording', include: true, dist: 0, count: 0,
@@ -2241,6 +2269,16 @@ function computeNetwork() {
       vehicle: methodOf(r), vehicleWidth: r.vehicleWidth ?? methodOf(r).width,
     }));
   const net = buildNetwork(tracks, settings);
+  // The trail editor's splits and removed stretches (js/trailedit.js). Whatever goes wrong, the network is as merged.
+  net.hidden = [];
+  try {
+    const ed = applyEdits(net.segments, state.edits);
+    net.segments = ed.segments;
+    net.hidden = ed.hidden;
+    net.stats.mergedLength -= ed.hidden.reduce((d, s) => d + s.length, 0);
+  } catch (err) {
+    console.error(err);
+  }
   nameSegments(net.segments, state.refIndex);                 // names from the existing map -> s.ref
   nameSegments(net.segments, state.branchIndex, 12, 'named'); // names given in this app -> s.named
   const conditions = indexConditions(tracks);
@@ -2295,7 +2333,11 @@ async function askSystemName() {
   if (res.button !== 'save' || !res.text) return false;
   const name = res.text.slice(0, 60);
   if (away) {
+    if (name !== away && knownSystems().some((s) => s.name === name)) { toast(`Another trail system is already called ${name}. Pick a different name.`, 5000); return false; }
     for (const r of state.rides.filter((x) => x.system === away)) { r.system = name; await db.put('rides', r); }
+    const kept = state.edits.systems.find((s) => s.name === away); // its id, and so its shared map, stay with it
+    if (kept) { kept.name = name; await saveEdits(); }
+    if (settings.nextSystem === away) settings.nextSystem = name;
     settings.viewSystem = name;
     syncSoon();
   } else {
@@ -2476,6 +2518,7 @@ function renderNetwork(fit) {
     else if (!netMap.fit(['raw', 'merged'])) netMap.fit();
   }
   shareMapSoon(); // an owner sharing a map made from their recordings: new trails reach the people it is shared with
+  shareSystemSoon(); // and the same for each trail system shared by itself
 }
 
 let mergeTimer;
@@ -4194,6 +4237,7 @@ $('btn-backup').addEventListener('click', async () => {
     photos,
     branches: state.branches,
     property: state.property,
+    edits: state.edits,
   };
   if (await saveFile(`trail-tracker-backup_${stamp()}.json`, JSON.stringify(data), 'application/json') === 'downloaded') {
     toast('Backup saved to Downloads');
@@ -4237,6 +4281,9 @@ $('backup-file').addEventListener('change', async (e) => {
     const land = cleanProperty(data.property), mine = state.property;
     if ((land.boundary || land.sections.length || Object.keys(land.names).length)
       && !mine.boundary && !mine.sections.length && !Object.keys(mine.names).length) await db.put('kv', land, 'property');
+    // The trail editor's record likewise, only where this phone has none.
+    const ed = cleanEdits(data.edits), own = state.edits;
+    if ((ed.systems.length || ed.cuts.length || ed.hidden.length) && !own.systems.length && !own.cuts.length && !own.hidden.length) await db.put('kv', ed, 'trailedit');
     const current = state.current;
     await loadAll();
     if (current) state.current = state.rides.find((r) => r.id === current.id) ?? null;
@@ -4310,6 +4357,7 @@ async function saveProperty() {
   state.lastKml = null;
   syncSoon();
   shareMapSoon();
+  shareSystemSoon();
 }
 
 /** The boundary drawn on the trail map itself, as corners, when it is one closed line; otherwise null. */
@@ -4325,7 +4373,8 @@ function mapLand() {
 /** Everything that can be named: the map's trails (lines with one name are one trail), then recorded stretches on none of them. */
 function propTrails() {
   const out = [], seen = new Map();
-  for (const l of state.ref?.lines ?? []) {
+  // the trail map belongs to the home system: another system has only what was recorded in it
+  for (const l of activeSystem() ? [] : (state.ref?.lines ?? [])) {
     if (l.boundary) continue;
     let t = seen.get(l.orig);
     if (!t) {
@@ -4337,12 +4386,27 @@ function propTrails() {
   }
   if (!state.network) computeNetwork();
   const css = (TRAIL_COLORS[settings.color] ?? TRAIL_COLORS.orange).css;
+  // Recorded stretches that share a name are one trail (that is how two are joined); one with no name stands alone.
+  const named = new Map();
   for (const s of state.network.segments) {
-    if (s.ref) continue; // it follows a trail of the map, which is named there
-    out.push({ key: `seg:${s.id}`, kind: 'seg', seg: s, orig: null, name: s.named ?? null, color: css, parts: [s.points.map((p) => [p.lat, p.lon])], length: s.length });
+    if (s.ref && !activeSystem()) continue; // it follows a trail of the map, which is named there
+    let t = s.named ? named.get(s.named) : null;
+    if (!t) {
+      t = { key: s.named ? `name:${s.named}` : `seg:${s.id}`, kind: 'seg', seg: s, segs: [], orig: null, name: s.named ?? null, color: css, parts: [], length: 0 };
+      if (s.named) named.set(s.named, t);
+      out.push(t);
+    }
+    t.segs.push(s);
+    t.parts.push(s.points.map((p) => [p.lat, p.lon]));
+    t.length += s.length;
   }
   return out;
 }
+/** What the editor's map is fitted to: the system being worked on (the trail map is the home system's). */
+const propFit = () => (activeSystem() ? ['trails', 'tracks'] : ['land', 'ref', 'trails', 'tracks']);
+/** The stored id of the system being worked on: null for home, '-' for another one that has no id yet. */
+const editSysId = () => (activeSystem() ? (state.edits.systems.find((s) => s.name === activeSystem())?.id ?? '-') : null);
+const sectionHere = (s) => (state.edits.secSys[s.id] ?? null) === editSysId();
 
 /** The trail (and which of its lines) nearest a position, within `reach` metres; `only` looks at one trail. */
 function trailNear(lat, lon, reach, only = null) {
@@ -4358,7 +4422,7 @@ function trailNear(lat, lon, reach, only = null) {
 const tapReach = () => Math.max(12, propMap.metres(26)); // a finger covers about 26 pixels, and never less than 12 m of ground
 
 function renderProperty(fit = false) {
-  if (!propMap || !$('view-prop')) return;
+  if (!propMap || !$('view-prop') || !$('ed-sys-val')) return; // (an older page with this newer script: it reloads itself shortly)
   const P = state.shown, mine = state.property; // what is shown (a sharing owner's included), and what is this phone's own to change
   const trails = prop.trails = propTrails();
   if (prop.trail) prop.trail = trails.find((t) => t.key === prop.trail.key) ?? prop.trail;
@@ -4366,11 +4430,16 @@ function renderProperty(fit = false) {
   // ---- the map ----
   propMap.setLayer('land', prop.mode === 'land' ? landLines(1, prop.draft) : landLines());
   propMap.setLayer('ref', refLines(0.9, true));
-  propMap.setLayer('tracks', doneRides().filter((r) => r.include && inActiveSystem(r))
-    .flatMap((r) => (state.tracks.get(r.id) ?? []).map((pts) => ({ pts, color: RAW_COLOR, width: 1.2, alpha: 0.55 }))));
-  propMap.setLayer('trails', trails.filter((t) => t.kind === 'seg').map((t) => ({ pts: t.parts[0], color: t.color, width: 3.5, outline: true, label: t.name })));
+  propMap.setLayer('tracks', [
+    ...doneRides().filter((r) => r.include && inActiveSystem(r))
+      .flatMap((r) => (state.tracks.get(r.id) ?? []).map((pts) => ({ pts, color: RAW_COLOR, width: 1.2, alpha: 0.55 }))),
+    // stretches taken off the trail system: still there to see, and to put back
+    ...(state.network?.hidden ?? []).map((s) => ({ pts: s.points, color: '#9a9a9a', width: 2.5, dash: [2, 6] })),
+  ]);
+  propMap.setLayer('trails', trails.filter((t) => t.kind === 'seg')
+    .flatMap((t) => t.parts.map((pts, i) => ({ pts, color: t.color, width: 3.5, outline: true, label: i === 0 ? t.name : null }))));
   propMap.setLayer('sections', P.sections.map((s) => ({ pts: s.pts, color: SECTION_COLOR, width: 4, alpha: 0.9 })));
-  const lit = prop.mode === 'sec' ? prop.trail : trails.find((t) => t.key === prop.focus);
+  const lit = ['sec', 'cut', 'join'].includes(prop.mode) ? prop.trail : trails.find((t) => t.key === prop.focus);
   propMap.setLayer('pick', [
     ...(lit ? lit.parts.map((pts) => ({ pts, color: '#ffffff', width: 5, outline: true })) : []),
     ...(prop.preview ? [{ pts: prop.preview, color: SECTION_COLOR, width: 7, outline: true }] : []),
@@ -4385,7 +4454,27 @@ function renderProperty(fit = false) {
   $('prop-tip').hidden = !prop.mode;
   if (prop.mode) renderPropWork();
   else {
-    $('prop-name').textContent = homeName();
+    const away = activeSystem(), sys = knownSystems().find((s) => (away ? s.name === away : s.home));
+    const inIt = doneRides().filter(inActiveSystem).reverse();
+    $('ed-sys-val').textContent = systemName();
+    $('ed-sys-note').textContent = away ? `A ${PLACES[sys?.place] ?? 'trail system'} of its own, apart from ${homeName()}.`
+      : (knownSystems().length > 1 ? 'Your home trails. Tap Change to work on another trail system.' : 'Your home trails. Found trails somewhere else? Make a new trail system for them.');
+    $('btn-ed-sys').hidden = knownSystems().length < 2;
+    $('ed-name-head').textContent = away ? 'This trail system' : 'Your property';
+    $('ed-name-note').textContent = away ? 'The name of the whole trail system: on its map, in the list of systems and on the file you send to Google Earth.'
+      : 'The name on your map and on the file you send to Google Earth.';
+    $('ed-trails-head').textContent = away ? 'Its trails' : 'Your trails';
+    $('ed-share-head').textContent = away ? 'Who can see this trail system' : 'Who can see your trails';
+    $('land-card').hidden = !!away; // a boundary is for the home property
+    $('ed-walks-sum').textContent = `Walks and rides in it (${inIt.length})`;
+    $('ed-walks').innerHTML = inIt.map((r) => `
+      <li data-ride="${r.id}"><span class="dot" style="background:${RAW_COLOR}"></span>
+        <span>${esc(rideName(r))} <span class="sub">${esc(byName(r))} · ${fmtDate(r.startedAt)} · ${fmtDist(distOf(r))}</span></span>
+        <button class="mini" data-act="move">Move</button></li>`).join('');
+    $('btn-ed-remove').hidden = !away || inIt.length > 0;
+    let stepNo = 0;
+    for (const card of $('prop-cards').querySelectorAll('.propcard')) if (!card.hidden) card.querySelector('.step').textContent = ++stepNo;
+    $('prop-name').textContent = systemName();
     const onMap = mapLand(), n = mine.boundary?.length ?? 0, theirs = !n && P.boundary;
     $('land-val').textContent = P.boundary ? landText(P.boundary) : (onMap ? landText(onMap) : 'Not drawn yet');
     $('land-note').textContent = n
@@ -4397,18 +4486,23 @@ function renderProperty(fit = false) {
     $('btn-land-draw').textContent = n ? 'Change it' : (onMap ? 'Draw my own' : 'Draw my boundary');
     $('btn-land-clear').hidden = !n;
     const steps = $('view-prop').querySelectorAll('.propcard .step');
-    steps[0]?.classList.toggle('done', !!settings.systemName);
+    steps[0]?.classList.toggle('done', !!away || !!settings.systemName);
     steps[1]?.classList.toggle('done', !!P.boundary || !!onMap);
     renderShareCard();
     loadSharing();
+    loadSysShare();
     shareMapSoon();
     steps[2]?.classList.toggle('done', trails.length > 0 && trails.every((t) => t.name));
 
     $('trail-note').textContent = trails.length
-      ? 'Tap a trail on the map, or its Name button here, to name it or to name a section of it.'
-      : 'No trails yet. Record a walk on the Record tab, or load a map you already have (Settings, then Advanced settings). They appear here, ready to be named.';
+      ? `Tap a trail on the map, or its ${trails.some((t) => t.kind === 'seg') ? 'Edit' : 'Name'} button here, to name it or to name a section of it.${
+        trails.some((t) => t.kind === 'seg') ? ' A trail recorded in this app can also be split in two, joined to another, or removed.' : ''}`
+      : (away ? (settings.nextSystem === away ? 'No trails yet. Your next walk goes into this trail system: press START on the Record tab when you are there.'
+        : 'No trails yet. Bring in walks you already saved (step 1), or record one here.')
+        : 'No trails yet. Record a walk on the Record tab, or load a map you already have (Settings, then Advanced settings). They appear here, ready to be named.');
     // each section is listed under the trail it lies on; one whose trail has gone comes last
-    const home = new Map(P.sections.map((s) => {
+    const secs = P.sections.filter(sectionHere);
+    const home = new Map(secs.map((s) => {
       const spot = labelSpot(s.pts);
       return [s.id, trailNear(spot.lat, spot.lon, 25)?.trail.key ?? null];
     }));
@@ -4419,12 +4513,18 @@ function renderProperty(fit = false) {
     $('prop-trails').innerHTML = trails.map((t) => `
       <li class="tap ${t.key === prop.focus ? 'sel' : ''}" data-trail="${esc(t.key)}"><span class="dot" style="background:${esc(t.color)}"></span>
         <span>${t.name ? esc(t.name) : 'Not named yet'} <span class="sub">${fmtDist(t.length)}${
-  t.kind === 'ref' && t.name !== t.was ? ` · on the map as ${esc(t.was)}` : ''}${t.kind === 'seg' ? ' · recorded by GPS' : ''}</span></span>
-        <button class="mini" data-act="name">Name</button></li>${P.sections.filter((s) => home.get(s.id) === t.key).map(secRow).join('')}`).join('')
-      + P.sections.filter((s) => !home.get(s.id)).map(secRow).join('');
+  t.kind === 'ref' && t.name !== t.was ? ` · on the map as ${esc(t.was)}` : ''}${t.kind === 'seg' ? ` · recorded by GPS${t.segs.length > 1 ? `, ${t.segs.length} stretches` : ''}` : ''}</span></span>
+        <button class="mini" data-act="name">${t.kind === 'seg' ? 'Edit' : 'Name'}</button></li>${secs.filter((s) => home.get(s.id) === t.key).map(secRow).join('')}`).join('')
+      + secs.filter((s) => !home.get(s.id)).map(secRow).join('');
+    const gone = state.network?.hidden ?? [];
+    $('ed-hidden-wrap').hidden = !gone.length;
+    $('ed-hidden').innerHTML = gone.map((s) => `
+      <li data-gone="${esc(s.hiddenBy)}"><span class="dot" style="background:#9a9a9a"></span>
+        <span>Removed stretch <span class="sub">${fmtDist(s.length)}</span></span>
+        <button class="mini" data-act="back">Put back</button></li>`).join('');
   }
 
-  if (fit && !propMap.fit(['land', 'ref', 'trails', 'tracks'])) propMap.fit();
+  if (fit && !propMap.fit(propFit())) propMap.fit();
 }
 
 /** The card shown while the boundary is being drawn or the two ends of a section are being picked. */
@@ -4450,6 +4550,16 @@ function renderPropWork() {
       btn('DONE', landDone, 'go', n < 3),
       btn('Cancel', landCancel, 'ghost'),
     ];
+  } else if (prop.mode === 'cut') {
+    title = `Split ${prop.trail.name ?? 'this trail'} in two`;
+    text = 'Tap the white trail on the map at the place where it should be split. Each part can then have its own name. The line itself is not moved.';
+    tip = 'Tap where to split it';
+    buttons = [btn('Cancel', endPropWork)];
+  } else if (prop.mode === 'join') {
+    title = `Join ${prop.trail.name ?? 'this trail'} to another`;
+    text = 'Tap the other trail on the map. The two become one trail under one name. The lines themselves are not moved.';
+    tip = 'Tap the other trail';
+    buttons = [btn('Cancel', endPropWork)];
   } else {
     const t = prop.trail;
     title = `A section of ${t.name ?? 'this trail'}`;
@@ -4477,30 +4587,181 @@ function endPropWork() {
 
 // ---- naming a trail, and a section of one ----
 
-async function trailSheet(t, tap = null) {
+async function trailSheet(t, tap = null, part = null) {
   const sec = tap ? sectionAt(tap.lat, tap.lon, tapReach()) : null;
+  const own = t.kind === 'seg'; // recorded in this app: it can be split, joined and removed as well as named
+  const one = own && part != null && t.segs.length > 1; // a tap on one stretch of a trail made of several
   const res = await ask({
     title: t.name ?? 'A trail with no name yet',
-    body: `${fmtDist(t.length)} long.${sec ? ` You tapped its section "${sec.name}".` : ''}`,
+    body: `${fmtDist(t.length)} long${own && t.segs.length > 1 ? `, in ${t.segs.length} stretches` : ''}.${sec ? ` You tapped its section "${sec.name}".` : ''}`,
     focus: false,
     buttons: [
       { label: t.name ? 'RENAME THIS TRAIL' : 'NAME THIS TRAIL', value: 'name', cls: 'go' },
       { label: 'NAME A SECTION OF IT', value: 'sec', cls: 'info' },
+      ...(own ? [
+        { label: 'SPLIT IT IN TWO', value: 'cut', cls: 'info' },
+        { label: 'JOIN IT TO ANOTHER TRAIL', value: 'join', cls: 'info' },
+        { label: one ? 'Remove this stretch from the trail system' : 'Remove it from the trail system', value: 'hide', cls: 'stop' },
+      ] : []),
       ...(sec && !sec.guest ? [{ label: `Change the section "${sec.name}"`, value: 'change' }] : []),
       { label: 'Close', value: 'cancel' },
     ],
   });
+  const work = (mode) => { prop.mode = mode; prop.trail = t; prop.part = prop.from = prop.preview = null; prop.focus = t.key; renderProperty(); };
   if (res.button === 'name') await nameTrail(t);
-  else if (res.button === 'sec') { prop.mode = 'sec'; prop.trail = t; prop.part = prop.from = prop.preview = null; prop.focus = t.key; renderProperty(); }
+  else if (res.button === 'sec' || res.button === 'cut' || res.button === 'join') work(res.button);
+  else if (res.button === 'hide') await hideTrail(t, one ? part : null);
   else if (res.button === 'change') await changeSection(sec);
 }
 
-async function nameTrail(t) {
-  if (t.kind === 'seg') { // a stretch recorded in this app: named as it always was, with the line it was given to
-    await nameBranch(t.seg, 'Name this trail');
+// ---- recorded trails: naming, splitting, joining and removing (1.85f) ----
+//
+// The owner, 2026-12-10: "a trail editor section ... for people discovering new trails", to "name both the trail as a
+// whole and the trail segments". A recorded trail is one or more stretches of the merged network under one name.
+// Nothing here moves a line or touches a recording: a split is a remembered place on the line, a join is a shared name,
+// and a removed stretch is only left out (js/trailedit.js), so every one of them can be undone.
+
+/** Give a stretch a name (or, with null, take its name away). A new name replaces an earlier one given to this same stretch. */
+function nameStretch(pts, name) {
+  state.branches = state.branches.filter((b) => overlapShare(b.pts, pts) < 0.6);
+  if (name) state.branches.unshift({ name: name.slice(0, 40), pts: pts.map(r6) });
+}
+async function saveBranches() {
+  await db.put('kv', state.branches, 'branches');
+  state.branchIndex = branchIndexOf(state.branches);
+  state.network = null;
+  state.lastKml = null;
+  syncSoon();
+  shareSystemSoon();
+}
+
+async function nameSegTrail(t) {
+  const others = [...new Set(prop.trails.filter((o) => o !== t && o.kind === 'seg' && o.name).map((o) => o.name))].sort();
+  const res = await ask({
+    title: t.name ? 'Rename this trail' : 'Name this trail',
+    body: `${fmtDist(t.length)} of ${systemName()}${t.segs.length > 1 ? `, in ${t.segs.length} stretches` : ''}.${others.length ? ' Giving it the name of another trail makes the two one trail.' : ''}`,
+    input: { value: t.name ?? '', placeholder: 'e.g. Creek Loop' },
+    chips: others,
+    buttons: [
+      { label: 'SAVE', value: 'save', cls: 'go' },
+      ...(t.name ? [{ label: 'Remove this name', value: 'clear', cls: 'stop' }] : []),
+      { label: 'Cancel', value: 'cancel' },
+    ],
+  });
+  if (res.button === 'cancel' || (res.button === 'save' && !res.text)) return;
+  for (const pts of t.parts) nameStretch(pts, res.button === 'save' ? res.text : null);
+  await saveBranches();
+  prop.focus = null;
+  refreshRideMap();
+  renderProperty();
+  toast(res.button === 'save' ? `This trail is now ${res.text.slice(0, 40)}` : 'The name is removed. The trail itself is untouched.', 4000);
+}
+
+/** A tap while splitting: show the two parts, ask, then remember the place and let each part be named. */
+async function cutTap(lat, lon) {
+  const t = prop.trail, hit = trailNear(lat, lon, tapReach() * 1.5, t);
+  if (!hit) { toast('Tap on the white trail, at the place to split it.', 4000); return; }
+  const pts = t.parts[hit.part], len = lineLength(pts), at = hit.near.at;
+  if (at < CUT_END + 2 || len - at < CUT_END + 2) { toast('That is too close to the end of the trail. Tap further along it.', 4500); return; }
+  const a = sliceLine(pts, 0, at), b = sliceLine(pts, at, len);
+  prop.preview = a;
+  renderProperty();
+  const sure = await ask({
+    title: 'Split it here?',
+    body: `One part is ${fmtDist(lineLength(a))} long (yellow on the map), the other ${fmtDist(lineLength(b))}. You can join them again later.`,
+    focus: false,
+    buttons: [{ label: 'SPLIT HERE', value: 'yes', cls: 'go' }, { label: 'Pick another place', value: 'again' }, { label: 'Cancel', value: 'cancel' }],
+  });
+  if (sure.button === 'again') { prop.preview = null; renderProperty(); return; }
+  if (sure.button !== 'yes') { endPropWork(); return; }
+  state.edits.cuts.push(r6([hit.near.lat, hit.near.lon]));
+  const was = t.name;
+  if (was) { nameStretch(pts, null); nameStretch(a, was); nameStretch(b, was); } // both parts keep the name until told otherwise
+  const names = [];
+  for (const [i, part] of [a, b].entries()) {
+    prop.preview = part;
     renderProperty();
-    return;
+    propMap.fit(['pick']);
+    const res = await ask({
+      title: i ? 'Name the second part' : 'Name the first part',
+      body: `${fmtDist(lineLength(part))} long, yellow on the map.${was ? ` It is still "${was}" unless you give it a name of its own.` : ''}`,
+      input: { value: was ?? '', placeholder: 'e.g. Creek Loop' },
+      buttons: [{ label: 'SAVE', value: 'save', cls: 'go' }, { label: was ? 'Leave it as it is' : 'No name for now', value: 'cancel' }],
+    });
+    if (res.button === 'save' && res.text) nameStretch(part, res.text);
+    names.push(res.button === 'save' && res.text ? res.text.slice(0, 40) : was);
   }
+  await saveEdits();
+  await saveBranches();
+  endPropWork();
+  propMap.fit(propFit());
+  toast(names[0] && names[0] === names[1] ? `Split. Both parts are still ${names[0]}: rename one to make them two trails.` : 'Split in two. Your recorded walks are untouched.', 6000);
+}
+
+/** A tap while joining: the tapped trail and the one being worked on become one trail under one name. */
+async function joinTap(lat, lon) {
+  const t = prop.trail, hit = trailNear(lat, lon, tapReach());
+  if (!hit) { toast('Tap on the other trail.', 3500); return; }
+  const o = hit.trail;
+  if (o.key === t.key) { toast('That is the same trail. Tap the other one.', 4000); return; }
+  if (o.kind !== 'seg') { toast('That one is a trail of your trail map. Only trails recorded in this app can be joined.', 6000); return; }
+  let name = t.name ?? o.name;
+  if (t.name && o.name && t.name !== o.name) {
+    const res = await ask({
+      title: 'Which name does the joined trail keep?', focus: false,
+      buttons: [{ label: t.name, value: 'a', cls: 'go' }, { label: o.name, value: 'b', cls: 'go' }, { label: 'Cancel', value: 'cancel' }],
+    });
+    if (res.button === 'cancel') return;
+    name = res.button === 'a' ? t.name : o.name;
+  } else if (!name) {
+    const res = await ask({
+      title: 'Name the joined trail', body: 'Neither trail has a name yet. Joined trails share one.',
+      input: { value: '', placeholder: 'e.g. Creek Loop' },
+      buttons: [{ label: 'SAVE', value: 'save', cls: 'go' }, { label: 'Cancel', value: 'cancel' }],
+    });
+    if (res.button !== 'save' || !res.text) return;
+    name = res.text;
+  }
+  // Where a stretch of one meets a stretch of the other at a split, the split is undone: they are one line again.
+  const lines = [...t.parts, ...o.parts].map((pts) => pts.slice());
+  const ends = (pts) => [pts[0], pts[pts.length - 1]];
+  const at = (p, c) => haversine(p[0], p[1], c[0], c[1]) <= 3;
+  state.edits.cuts = state.edits.cuts.filter((c) => {
+    const ia = t.parts.findIndex((pts) => ends(pts).some((p) => at(p, c))), ib = o.parts.findIndex((pts) => ends(pts).some((p) => at(p, c)));
+    if (ia < 0 || ib < 0) return true;
+    const a = t.parts[ia], b = o.parts[ib];
+    const head = at(a[a.length - 1], c) ? a : a.slice().reverse(), tail = at(b[0], c) ? b : b.slice().reverse();
+    lines.push(head.concat(tail.slice(1)));
+    return false;
+  });
+  for (const pts of lines) nameStretch(pts, name);
+  await saveEdits();
+  await saveBranches();
+  endPropWork();
+  toast(`Joined: one trail now, called ${name.slice(0, 40)}.`, 5000);
+}
+
+/** Take a recorded trail (or one stretch of it) off the trail system. It is only left out, and can be put back. */
+async function hideTrail(t, part = null) {
+  const parts = part != null ? [t.parts[part]] : t.parts, len = parts.reduce((d, p) => d + lineLength(p), 0);
+  const res = await ask({
+    title: part != null ? 'Remove this stretch?' : 'Remove this trail?',
+    body: `${fmtDist(len)} is taken off the trail system: off the list of trails, the merged map and the Google Earth file. For a stray line or a wrong turn.\n\nYour recorded walks are not changed, and you can put it back here at any time.`,
+    focus: false,
+    buttons: [{ label: 'REMOVE IT', value: 'yes', cls: 'stop' }, { label: 'Keep it', value: 'cancel', cls: 'go' }],
+  });
+  if (res.button !== 'yes') return;
+  parts.forEach((pts, i) => state.edits.hidden.push({ id: `${Date.now().toString(36)}${i}`, pts: pts.map(r6) }));
+  await saveEdits();
+  shareSystemSoon();
+  prop.focus = null;
+  refreshRideMap();
+  renderProperty();
+  toast('Removed from the trail system. "Put back" under the list of trails undoes it.', 6000);
+}
+
+async function nameTrail(t) {
+  if (t.kind === 'seg') { await nameSegTrail(t); return; }
   const mine = t.name !== t.was;
   const res = await ask({
     title: 'Name this trail',
@@ -4562,7 +4823,12 @@ async function finishSection(pts) {
     const P = state.property, name = res.text.slice(0, 40);
     // a new name replaces an earlier one given to this same stretch
     P.sections = P.sections.filter((s) => !(overlapShare(s.pts, pts, 6) >= 0.8 && overlapShare(pts, s.pts, 6) >= 0.8));
-    P.sections.push({ id: Date.now().toString(36), name, pts: pts.map(r6), on: prop.trail.orig ?? null });
+    const id = Date.now().toString(36);
+    P.sections.push({ id, name, pts: pts.map(r6), on: prop.trail.orig ?? null });
+    if (activeSystem()) { // a section of another trail system is listed, and shared, with that system
+      state.edits.secSys[id] = await systemIdOf(activeSystem());
+      await saveEdits();
+    }
     await saveProperty();
     toast(`Section saved: ${name}`, 4000);
   }
@@ -4660,6 +4926,323 @@ async function landCancel() {
   endPropWork();
 }
 
+// ---- trail systems: choosing one to work on, making one, moving walks between them (1.85f) ----
+//
+// Until 1.85f a trail system other than home came into being only when START was pressed more than 5 km from every
+// known trail (whichSystem). Here one is made on purpose, for trails found anywhere, and saved walks are moved in or out.
+
+function showSystem(name) {
+  settings.viewSystem = name && knownSystems().some((s) => !s.home && s.name === name) ? name : null;
+  saveSettings();
+  state.network = null;
+  state.focusRide = state.focusSeg = null;
+  prop.focus = null;
+  refreshRideMap();
+  if (state.view === 'prop') renderProperty(true);
+  if (state.view === 'net') { renderRides(); renderNetwork(true); }
+}
+
+async function chooseEditSystem() {
+  const systems = knownSystems(), now = systemName();
+  const res = await ask({
+    title: 'Which trail system?',
+    body: 'The editor works on one trail system at a time. My trails shows the same one.',
+    focus: false,
+    buttons: [
+      ...systems.map((s) => ({ label: `${s.name}${s.home ? ' (home)' : ` (${PLACES[s.place] ?? 'trail system'})`}`, value: `sys:${s.name}`, cls: s.name === now ? 'go' : 'ghost' })),
+      { label: 'Cancel', value: 'cancel' },
+    ],
+  });
+  if (!res.button.startsWith('sys:')) return;
+  const pick = systems.find((s) => `sys:${s.name}` === res.button);
+  showSystem(pick.home ? null : pick.name);
+}
+
+async function newSystem() {
+  const kind = await ask({
+    title: 'A new trail system',
+    body: `For trails that are not part of ${homeName()}: ones you found, a park, a walk in town. It gets its own map, its own trail names and its own sharing.\n\nWhat kind of place is it?`,
+    focus: false,
+    buttons: [
+      { label: 'A TRAIL SYSTEM', value: 'trail', cls: 'go' },
+      { label: 'A PARK OR PUBLIC TRAIL', value: 'park', cls: 'info' },
+      { label: 'AN URBAN WALK', value: 'urban', cls: 'info' },
+      { label: 'Cancel', value: 'cancel' },
+    ],
+  });
+  if (!PLACES[kind.button]) return;
+  const named = await ask({
+    title: `Name this ${PLACES[kind.button]}`,
+    body: 'The name of the whole system. Its trails are named one by one afterwards.',
+    input: { placeholder: kind.button === 'urban' ? 'e.g. Merrickville village loop' : kind.button === 'park' ? 'e.g. Limerick Forest' : 'e.g. Camp trails' },
+    buttons: [{ label: 'SAVE', value: 'save', cls: 'go' }, { label: 'Cancel', value: 'cancel' }],
+  });
+  if (named.button !== 'save' || !named.text) return;
+  const name = named.text.slice(0, 60);
+  if (name === ONE_OFF || knownSystems().some((s) => s.name.toLowerCase() === name.toLowerCase())) { toast(`A trail system is already called ${name}. Pick a different name.`, 5000); return; }
+  state.edits.systems.push({ id: newSystemId(), name, place: kind.button });
+  await saveEdits();
+  showSystem(name);
+  const others = doneRides().length;
+  const how = await ask({
+    title: `${name} is made`,
+    body: 'It has no trails yet. Trails come from recorded walks and rides. How do you want to start?',
+    focus: false,
+    buttons: [
+      { label: 'MY NEXT WALK STARTS IT', value: 'next', cls: 'go' },
+      ...(others ? [{ label: 'BRING IN WALKS I ALREADY SAVED', value: 'bring', cls: 'info' }] : []),
+      { label: 'Later', value: 'cancel' },
+    ],
+  });
+  if (how.button === 'next') {
+    settings.nextSystem = name;
+    saveSettings();
+    renderProperty();
+    toast(`The next walk or ride you START goes into ${name}, wherever you are.`, 7000);
+  } else if (how.button === 'bring') await bringWalks();
+}
+
+/** File a saved outing under another trail system. Only where it is filed changes: the recording is untouched. */
+async function fileWalk(ride, sys) {
+  if (sys.home) { delete ride.system; delete ride.place; } else Object.assign(ride, { system: sys.name, place: sys.place ?? 'trail' });
+  await db.put('rides', ride);
+  state.network = null;
+  state.lastKml = null;
+  syncSoon();
+  shareMapSoon();
+  shareSystemSoon();
+}
+
+async function moveWalk(ride) {
+  if (ride === state.current) return;
+  const now = ride.system ?? null, others = knownSystems().filter((s) => (s.home ? null : s.name) !== now);
+  if (!others.length) { toast('There is no other trail system yet. Make one with NEW TRAIL SYSTEM.', 6000); return; }
+  const res = await ask({
+    title: `Move "${rideName(ride)}"`,
+    body: 'Which trail system does it belong to? Its trails then count there and no longer here.',
+    focus: false,
+    buttons: [...others.map((s) => ({ label: `${s.name}${s.home ? ' (home)' : ''}`, value: `sys:${s.name}`, cls: 'ghost' })), { label: 'Cancel', value: 'cancel' }],
+  });
+  const to = others.find((s) => `sys:${s.name}` === res.button);
+  if (!to) return;
+  await fileWalk(ride, to);
+  refreshRideMap();
+  renderProperty(true);
+  toast(`Moved to ${to.name}.`, 4000);
+}
+
+/** Pick saved outings from the other trail systems, one after another, to file under the one being worked on. */
+async function bringWalks() {
+  const here = knownSystems().find((s) => (activeSystem() ? s.name === activeSystem() : s.home));
+  let moved = 0;
+  for (;;) {
+    const list = doneRides().filter((r) => !inActiveSystem(r)).reverse();
+    if (!list.length) { if (!moved) toast('Every saved walk is already in this trail system.', 5000); break; }
+    const labels = list.map((r, i) => `${i + 1}. ${rideName(r)} · ${fmtDate(r.startedAt)} · ${fmtDist(distOf(r))} · now in ${r.system ?? homeName()}`);
+    const res = await ask({
+      title: `Bring a walk into ${here.name}`,
+      body: `${moved ? `${moved} moved so far. ` : ''}Tap a walk or ride to move it here.`,
+      chips: labels, pick: true, focus: false,
+      buttons: [{ label: moved ? 'DONE' : 'Cancel', value: 'cancel', cls: moved ? 'go' : 'ghost' }],
+    });
+    const pick = res.button === 'chip' ? list[labels.indexOf(res.text)] : null;
+    if (!pick) break;
+    await fileWalk(pick, here);
+    moved++;
+  }
+  if (moved) {
+    refreshRideMap();
+    renderProperty(true);
+    toast(`${moved} walk${moved === 1 ? '' : 's'} moved into ${here.name}.`, 5000);
+  }
+}
+
+async function removeSystem() {
+  const name = activeSystem();
+  if (!name || doneRides().some((r) => r.system === name)) return;
+  const entry = state.edits.systems.find((s) => s.name === name), shared = entry && sysShareOf(entry.id);
+  const res = await ask({
+    title: `Remove ${name}?`,
+    body: `It has no walks in it, so nothing recorded is lost.${shared ? ' Its shared map is taken out of the cloud, and its links stop working.' : ''}`,
+    focus: false,
+    buttons: [{ label: 'REMOVE IT', value: 'yes', cls: 'stop' }, { label: 'Keep it', value: 'cancel', cls: 'go' }],
+  });
+  if (res.button !== 'yes') return;
+  if (shared) {
+    try { await systemMap(cloud.code, entry.id, 'delete'); } catch (err) { toast(`Its shared map could not be taken out of the cloud (${err.message}). Try again with a signal.`, 7000); return; }
+    sysShare.list = sysShare.list.filter((m) => m.sys !== entry.id);
+  }
+  state.edits.systems = state.edits.systems.filter((s) => s.name !== name);
+  if (settings.nextSystem === name) delete settings.nextSystem;
+  await saveEdits();
+  showSystem(null);
+  toast(`${name} is removed.`, 4000);
+}
+
+// ---- sharing one trail system by itself (1.85f) ----
+//
+// The home property's map is shared as before (below). Any other trail system is shared by itself: the app sends the
+// cloud a small map of it (its recorded trails under their names, and its named sections), which gets a friends' link and
+// a public link of its own (worker/index.js, "one trail system's own map"). Never walks, pins, photos or positions.
+
+const sysShare = { known: false, busy: false, at: 0, list: [], error: null }; // list: [{ sys, code, pub, title }]
+const sysShareOf = (id) => sysShare.list.find((m) => m.sys === id) ?? null;
+const sysShareMode = (m) => (m?.pub ? 'public' : (m?.code ? 'friends' : 'private'));
+
+async function loadSysShare(force = false) {
+  if (!cloud.code || sysShare.busy || !navigator.onLine || (!force && Date.now() - sysShare.at < 60000)) return;
+  sysShare.busy = true;
+  try {
+    sysShare.list = await systemMaps(cloud.code);
+    sysShare.known = true;
+    sysShare.error = null;
+    sysShare.at = Date.now();
+  } catch (err) {
+    sysShare.error = err.message;
+  }
+  sysShare.busy = false;
+  if (state.view === 'prop' && !prop.mode && activeSystem()) renderShareCard();
+}
+
+/** What the cloud is sent for one trail system: its map as KML, its sections, its name and roughly where it is; null with no trails. */
+function systemPackage(name, id) {
+  const viewing = settings.viewSystem;
+  let segments;
+  settings.viewSystem = name;
+  state.network = null;
+  try {
+    computeNetwork();
+    segments = state.network.segments;
+  } finally {
+    settings.viewSystem = viewing;
+    state.network = null;
+  }
+  if (!segments.length) return null;
+  const css = (TRAIL_COLORS[settings.color] ?? TRAIL_COLORS.orange).css, by = new Map();
+  let s = Infinity, n = -Infinity, w = Infinity, e = -Infinity;
+  for (const seg of segments) {
+    const key = seg.named ?? 'Trail', line = by.get(key) ?? by.set(key, { name: key, color: css, parts: [] }).get(key);
+    line.parts.push(seg.points.map((p) => [p.lat, p.lon]));
+    for (const p of seg.points) { s = Math.min(s, p.lat); n = Math.max(n, p.lat); w = Math.min(w, p.lon); e = Math.max(e, p.lon); }
+  }
+  const r3 = (v) => Math.round(v * 1000) / 1000;
+  return {
+    kml: buildMapKml({ name, lines: [...by.values()], points: [] }),
+    land: { names: {}, sections: state.property.sections.filter((x) => state.edits.secSys[x.id] === id), boundary: null },
+    title: name, lat: r3((s + n) / 2), lon: r3((w + e) / 2),
+  };
+}
+
+/** Send a trail system's map if it differs from the one last sent. @returns false when it has no trails yet */
+async function uploadSystem(name, id, force = false) {
+  const pack = systemPackage(name, id);
+  if (!pack) return false;
+  const text = JSON.stringify(pack);
+  let h = 0;
+  for (let i = 0; i < text.length; i++) h = (Math.imul(h, 31) + text.charCodeAt(i)) | 0;
+  const marks = readJson('tt-sys-up'), mark = `${text.length}:${h}`;
+  if (!force && marks[id] === mark) return true;
+  await systemMap(cloud.code, id, 'put', pack);
+  localStorage.setItem('tt-sys-up', JSON.stringify({ ...marks, [id]: mark }));
+  return true;
+}
+
+let sysTimer, sysQuiet = false;
+/** While trail systems are shared: keep the cloud's copies in step with new trails, names, splits and sections. */
+function shareSystemSoon() {
+  if (!cloud.code || sysQuiet) return;
+  clearTimeout(sysTimer);
+  sysTimer = setTimeout(async () => {
+    if (state.current || !navigator.onLine || $('dlg').open) return;
+    if (!sysShare.known) await loadSysShare();
+    const shared = sysShare.list.map((m) => (sysShareMode(m) === 'private' ? null : state.edits.systems.find((s) => s.id === m.sys))).filter(Boolean);
+    if (!shared.length) return;
+    for (const entry of shared) {
+      try { await uploadSystem(entry.name, entry.id); } catch (err) { console.error(err); }
+    }
+    // the network was re-merged for the upload: draw the one on screen again, without setting this off once more
+    sysQuiet = true;
+    try {
+      if (state.view === 'prop' && !prop.mode) renderProperty();
+      else if (state.view === 'net') renderNetwork(false);
+    } finally {
+      sysQuiet = false;
+    }
+  }, 5000);
+}
+
+function renderSystemShareCard() {
+  const name = activeSystem(), entry = state.edits.systems.find((s) => s.name === name), m = entry ? sysShareOf(entry.id) : null, mode = sysShareMode(m);
+  let val, note, change = true;
+  if (!cloud.code) {
+    val = 'Private';
+    note = 'This trail system is on this phone only. To share it with friends or make it public, first turn on cloud sync (My trails), which also keeps a safe copy.';
+    change = false;
+  } else if (!sysShare.known) {
+    val = navigator.onLine ? (sysShare.error ? 'Could not check' : 'Checking…') : 'No signal';
+    note = sysShare.error ? `The cloud did not answer (${sysShare.error}). Tap Change to try again.` : 'Asking the cloud who can see this trail system.';
+  } else {
+    val = { private: 'Private', friends: 'Shared with friends', public: 'Public' }[mode];
+    note = {
+      private: 'Only the phones on your own cloud sync have this trail system.',
+      friends: 'Whoever you send the friends\' link to gets the map of this trail system: its trails and their names. Never your walks, pins, photos or where you are.',
+      public: 'Anyone using this app nearby can find this trail system with "Find trails near me", and anyone who has the public link gets it: its trails and their names. Never your walks, pins, photos or where you are. The friends\' link works as well.',
+    }[mode];
+  }
+  $('share-val').textContent = val;
+  $('share-note').textContent = note;
+  $('btn-share-change').hidden = !change;
+  $('btn-share-friends').hidden = !change || !m?.code;
+  $('btn-share-public').hidden = !change || !m?.pub;
+  $('share-card').querySelector('.step').classList.toggle('done', sysShare.known);
+}
+
+async function changeSystemSharing() {
+  const name = activeSystem();
+  if (!cloud.code || !name) return;
+  if (!navigator.onLine) { toast(NEEDS_SIGNAL, 5000); return; }
+  await loadSysShare(true);
+  if (!sysShare.known) { toast(`The cloud did not answer (${sysShare.error ?? 'no answer'}). Try again in a moment.`, 6000); return; }
+  const id = await systemIdOf(name), cur = sysShareOf(id), now = sysShareMode(cur), cls = (m) => (m === now ? 'go' : 'ghost');
+  const res = await ask({
+    title: `Who can see ${name}?`,
+    body: 'This is about the map of this one trail system: its trails, their names and its named sections. Your walks, pins, photos and where you are, are never part of it, and your other trail systems are not touched.\n\nThe green one is how it is now.',
+    focus: false,
+    buttons: [
+      { label: 'PRIVATE: my family only', value: 'private', cls: cls('private') },
+      { label: 'FRIENDS: people I send the link', value: 'friends', cls: cls('friends') },
+      { label: 'PUBLIC: anyone nearby can find it', value: 'public', cls: cls('public') },
+      { label: 'Cancel', value: 'cancel' },
+    ],
+  });
+  const pick = res.button;
+  if (pick === 'cancel' || pick === now) return;
+  const sure = {
+    public: [`Make ${name} public?`, 'It will be listed, by its name and roughly where it is, for anyone using this app nearby ("Find trails near me"). They, and anyone who has the public link, will be able to see its trails and their names. You can go back to private at any time; a map already on someone\'s phone stays there.', 'MAKE IT PUBLIC'],
+    private: [`Make ${name} private?`, 'Both links stop working, for everyone who has them. A map already on someone\'s phone stays there but gets no more updates. Next time you share, new links are made.', 'MAKE IT PRIVATE'],
+  }[pick];
+  if (sure) {
+    const ok = await ask({ title: sure[0], body: sure[1], focus: false, buttons: [{ label: sure[2], value: 'yes', cls: pick === 'public' ? 'warn' : 'go' }, { label: 'Cancel', value: 'cancel' }] });
+    if (ok.button !== 'yes') return;
+  }
+  toast('One moment…', 20000);
+  try {
+    if (pick === 'private') {
+      await systemMap(cloud.code, id, 'delete'); // the copy this app sent is taken out of the cloud, and its links with it
+    } else {
+      if (!(await uploadSystem(name, id, true))) { toast('There are no trails in it to share yet. Record a walk first, or bring one in.', 6000); renderProperty(); return; }
+      await systemMap(cloud.code, id, 'links', { code: cur?.code ?? newSyncCode(), pub: pick === 'public' ? (cur?.pub ?? newSyncCode()) : null });
+      syncSoon();
+    }
+    await loadSysShare(true);
+    toast({ private: `${name} is private again.`, friends: 'Shared with friends. Use "Send the friends\' link" to send it.', public: `${name} is public. Use "Share the public link" to post it.` }[pick], 7000);
+  } catch (err) {
+    await loadSysShare(true);
+    toast(`That did not work (${err.message}). Check the setting and try again.`, 8000);
+  }
+  renderProperty();
+}
+
 // ---- who can see the trails ----
 //
 // OWNER, 2026-12-03: "Ensure the owner has the ability to make the trail public, private or to share with friends."
@@ -4700,6 +5283,7 @@ async function loadSharing(force = false) {
 
 function renderShareCard() {
   if (!$('share-card')) return;
+  if (activeSystem()) { renderSystemShareCard(); return; } // another trail system is shared by itself
   const mode = sharingMode();
   let val, note, change = true;
   if (mapIsBorrowed()) {
@@ -4951,7 +5535,8 @@ async function findTrails() {
   let found = [], failed = null;
   try { found = await findMaps(spot.fix.lat, spot.fix.lon); } catch (err) { failed = err.message; }
   toast('', 1);
-  const mine = new Set([sharing.state?.pub, sharing.state?.code, localStorage.getItem('tt-map-code')].filter(Boolean));
+  if (!sysShare.known) await loadSysShare();
+  const mine = new Set([sharing.state?.pub, sharing.state?.code, localStorage.getItem('tt-map-code'), ...sysShare.list.flatMap((m) => [m.pub, m.code])].filter(Boolean));
   const sent = ((await db.get('kv', 'visits')) ?? []).filter((k) => k.from === 'link');
   const list = [
     ...sent.map((k) => ({ ...k, km: haversine(spot.fix.lat, spot.fix.lon, k.lat, k.lon) / 1000, tag: 'sent to you' })),
@@ -4964,7 +5549,7 @@ async function findTrails() {
     title: list.length ? 'Trails near you' : 'No trails found near you',
     body: (failed ? `The cloud could not be asked for public maps (${failed}). ` : '')
       + (list.length ? 'Tap one to put it on your map, beside your own trails. One is shown at a time.'
-        : 'There are no public trail maps within 150 km of you yet, and no maps have been sent to this phone by link.\n\nAn owner makes a map public on the Property tab, under "Who can see your trails".'),
+        : 'There are no public trail maps within 150 km of you yet, and no maps have been sent to this phone by link.\n\nAn owner makes a map public on the Editor tab, under "Who can see your trails".'),
     chips: labels, pick: true, focus: false,
     buttons: [...(state.visit ? [{ label: `Take ${state.visit.name} off my map`, value: 'off' }] : []), { label: list.length ? 'Cancel' : 'OK', value: 'cancel' }],
   });
@@ -4976,15 +5561,23 @@ $('btn-near')?.addEventListener('click', findTrails);
 $('btn-visit-off')?.addEventListener('click', stopVisit);
 
 if ($('btn-share-change')) {
-  $('btn-share-change').addEventListener('click', changeSharing);
+  $('btn-share-change').addEventListener('click', () => (activeSystem() ? changeSystemSharing() : changeSharing()));
+  // the links of whatever the editor is working on: the home property's map, or another trail system's own
+  const linksNow = () => {
+    if (!activeSystem()) return sharing.state;
+    const entry = state.edits.systems.find((s) => s.name === activeSystem());
+    return entry ? sysShareOf(entry.id) : null;
+  };
   $('btn-share-friends').addEventListener('click', () => {
-    if (!sharing.state?.code) return;
-    shareMessage({ title: `${homeName()}: trail map`, text: 'Open this to get our trail map in the Seeley Trail Tracker app. Please keep the link to yourself.', url: `${SHARE_URL}#trailmap=${sharing.state.code}` },
+    const code = linksNow()?.code;
+    if (!code) return;
+    shareMessage({ title: `${systemName()}: trail map`, text: 'Open this to get our trail map in the Seeley Trail Tracker app. Please keep the link to yourself.', url: `${SHARE_URL}#trailmap=${code}` },
       'Copied. Paste it into a message to your friend.');
   });
   $('btn-share-public').addEventListener('click', () => {
-    if (!sharing.state?.pub) return;
-    shareMessage({ title: `${homeName()}: trail map`, text: `The trail map of ${homeName()}, in the Seeley Trail Tracker app.`, url: `${SHARE_URL}#trailmap=${sharing.state.pub}` },
+    const pub = linksNow()?.pub;
+    if (!pub) return;
+    shareMessage({ title: `${systemName()}: trail map`, text: `The trail map of ${systemName()}, in the Seeley Trail Tracker app.`, url: `${SHARE_URL}#trailmap=${pub}` },
       'Copied. Paste it wherever you want to post it.');
   });
 }
@@ -4994,11 +5587,13 @@ if (propMap) {
   propMap.onTap = (lat, lon) => {
     if (prop.mode === 'land') { landTap(lat, lon); return; }
     if (prop.mode === 'sec') { sectionTap(lat, lon); return; }
+    if (prop.mode === 'cut') { cutTap(lat, lon); return; }
+    if (prop.mode === 'join') { joinTap(lat, lon); return; }
     const hit = trailNear(lat, lon, tapReach());
     if (!hit) { if (prop.focus) { prop.focus = null; renderProperty(); } return; }
     prop.focus = hit.trail.key;
     renderProperty();
-    trailSheet(hit.trail, { lat, lon });
+    trailSheet(hit.trail, { lat, lon }, hit.part);
   };
   propMap.onHandleMove = (i, lat, lon, done) => {
     if (prop.mode !== 'land' || !prop.draft[i]) return;
@@ -5015,19 +5610,33 @@ if (propMap) {
   };
   $('prop-in').addEventListener('click', () => propMap.zoom(1.5));
   $('prop-out').addEventListener('click', () => propMap.zoom(1 / 1.5));
-  $('prop-fit').addEventListener('click', () => { if (!propMap.fit(['land', 'ref', 'trails', 'tracks'])) propMap.fit(); });
+  $('prop-fit').addEventListener('click', () => { if (!propMap.fit(propFit())) propMap.fit(); });
   $('prop-me').addEventListener('click', () => {
     if (!spotNow()) return;
     propMap.center();
     propMap.setFollow(false); // show where I am once; the map then stays put for tapping
   });
   $('btn-prop-name').addEventListener('click', async () => {
-    const before = settings.viewSystem;
-    settings.viewSystem = null; // the property is the home trail system, whichever one My trails is looking at
-    await askSystemName();
-    settings.viewSystem = before;
-    saveSettings();
+    await askSystemName(); // the system being worked on: the home property, or another trail system
     renderProperty();
+  });
+  $('btn-ed-sys')?.addEventListener('click', chooseEditSystem);
+  $('btn-ed-new')?.addEventListener('click', newSystem);
+  $('btn-ed-bring')?.addEventListener('click', bringWalks);
+  $('btn-ed-remove')?.addEventListener('click', removeSystem);
+  $('ed-walks')?.addEventListener('click', (e) => {
+    const ride = state.rides.find((r) => String(r.id) === e.target.closest('li')?.dataset.ride);
+    if (ride && e.target.closest('[data-act=move]')) moveWalk(ride);
+  });
+  $('ed-hidden')?.addEventListener('click', async (e) => {
+    const id = e.target.closest('li')?.dataset.gone;
+    if (!id || !e.target.closest('[data-act=back]')) return;
+    state.edits.hidden = state.edits.hidden.filter((h) => h.id !== id);
+    await saveEdits();
+    shareSystemSoon();
+    refreshRideMap();
+    renderProperty();
+    toast('Put back on the trail system.', 3500);
   });
   $('btn-land-draw').addEventListener('click', () => {
     prop.mode = 'land';
@@ -5059,7 +5668,7 @@ if (propMap) {
     // a tap on the row shows that trail on the map (again: back to everything)
     prop.focus = prop.focus === t.key ? null : t.key;
     renderProperty();
-    if (prop.focus) propMap.fit(['pick']); else propMap.fit(['land', 'ref', 'trails', 'tracks']);
+    if (prop.focus) propMap.fit(['pick']); else propMap.fit(propFit());
   });
 }
 
