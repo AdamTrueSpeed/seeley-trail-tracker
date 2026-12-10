@@ -300,6 +300,12 @@ details.more p { margin: 2px 0 6px; font-size: 14.5px; }
 .coverage .pct.two { text-align: right; }
 .coverage .pct.two i { display: block; font-style: normal; font-size: 15px; color: var(--info); }
 .coverage li.all { font-size: 17px; border-top: 2px solid #fff; }
+.sums { list-style: none; margin: 0 0 6px; padding: 0; }
+.sums li { padding: 8px 0; border-top: 1px solid var(--line); }
+.sums b { display: block; font-size: 16px; }
+.sums div { display: grid; grid-template-columns: 74px 1fr; gap: 8px; margin-top: 3px; font-size: 14.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sums div span:first-child { color: var(--muted); }
+.sums div.none span:last-child { color: var(--muted); }
 .coverage li.tap { cursor: pointer; }
 .coverage li.sel { background: #1b2530; }
 .coverage button.mini { min-height: 40px; padding: 0 12px; border-radius: 10px; background: #000; border: 2px solid #fff; color: #fff; font-weight: 800; font-size: 14px; }

@@ -99,6 +99,17 @@
       <div id="visit-bar" class="toggle sys" hidden><span><small>Also on your map</small><b id="visit-name"></b><small id="visit-note"></small></span><button id="btn-visit-off" class="mid ghost">Remove</button></div>
       <button id="btn-near" class="big info">FIND TRAILS NEAR ME</button>
       <div id="net-stats" class="netstats"></div>
+      <!-- 1.85e: your own steps, distance, time and calories by day, week or month; physical and riding kept apart. -->
+      <details id="sum-details" open hidden>
+        <summary>Your steps, distance, time and calories</summary>
+        <div class="btnrow" id="sum-tabs">
+          <button class="mid ghost" data-span="day">Daily</button>
+          <button class="mid ghost" data-span="week">Weekly</button>
+          <button class="mid ghost" data-span="month">Monthly</button>
+        </div>
+        <ul id="sum-list" class="sums"></ul>
+        <p id="sum-note" class="hint"></p>
+      </details>
       <button id="btn-export" class="big go">EXPORT TO GOOGLE EARTH (.KML)</button>
       <button id="btn-share" class="big ghost" hidden>SHARE THE FILE…</button>
       <!-- Cloud sync lives here, with the other ways of getting walks off the phone (it was in Settings until 1.38). -->

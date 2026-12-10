@@ -25,7 +25,7 @@ import {
 
 // Numbering (the owner, 2026-11-29): a letter after the number for each release, 1.84a to 1.84z, then 1.85a, so the
 // number itself climbs slowly.
-const VERSION = '1.85d';
+const VERSION = '1.85e';
 // Where friends get the app. icons/qr.svg and icons/qr.png are this address as a
 // QR code: if it ever changes, the two pictures have to be made again.
 const SHARE_URL ='https://seeley-trail-tracker.seeley-trails.workers.dev/'; // keep in step with version.json (tools/check-release.mjs checks it)
@@ -2013,6 +2013,76 @@ async function recoverUnfinished() {
   }
 }
 
+// ---- steps, distance, time and calories by day, week and month (1.85e) ----------------
+//
+// The owner, 2026-12-10: "a breakdown for the daily, weekly and monthly amount of steps, distance, time spent and
+// calories", split "into riding activities and physical activities". Physical is anything done under your own power (on
+// foot, and the bike-or-horse kind); riding is anything with a motor. Only this person's own outings count (steps and
+// calories are personal, and the calories use this phone's weight setting), from every trail system.
+
+const SUM_SPANS = { day: 14, week: 12, month: 12 }; // how far back each view looks
+let sumSpan = SUM_SPANS[localStorage.getItem('tt-sum-span')] ? localStorage.getItem('tt-sum-span') : 'day';
+
+/** The start (local midnight) of the day, week (Monday) or month that holds time `t`. */
+function spanStart(t, span) {
+  const d = new Date(t);
+  d.setHours(0, 0, 0, 0);
+  if (span === 'week') d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  if (span === 'month') d.setDate(1);
+  return d.getTime();
+}
+/** The start of the period before the one starting at `start`. */
+const spanBefore = (start, span) => spanStart(start - 43200000, span); // half a day back lands inside the one before
+function spanLabel(start, span, current) {
+  const d = new Date(start), short = { month: 'short', day: 'numeric' };
+  if (span === 'day') return current ? 'Today' : d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  if (span === 'month') return current ? 'This month' : d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  const end = new Date(start);
+  end.setDate(end.getDate() + 6);
+  return current ? 'This week' : `${d.toLocaleDateString(undefined, short)} to ${end.toLocaleDateString(undefined, short)}`;
+}
+
+function renderSums() {
+  const me = settings.userName;
+  const mine = doneRides().filter((r) => r.startedAt && (!me || !r.by || r.by === me));
+  $('sum-details').hidden = !mine.length;
+  if (!mine.length) return;
+  for (const b of $('sum-tabs').querySelectorAll('button')) b.classList.toggle('ghost', b.dataset.span !== sumSpan);
+  const blank = () => ({ n: 0, dist: 0, time: 0, kcal: 0, steps: 0, rough: false });
+  const by = new Map(); // period start -> { phys, ride }
+  for (const r of mine) {
+    const key = spanStart(r.startedAt, sumSpan);
+    const e = by.get(key) ?? by.set(key, { phys: blank(), ride: blank() }).get(key);
+    const kind = methodOf(r).kind, t = kind === 'foot' || kind === 'bike' ? e.phys : e.ride;
+    t.n++;
+    t.dist += distOf(r);
+    t.time += timeOf(r);
+    t.kcal += kcalOf(r);
+    t.steps += stepsOf(r) ?? 0;
+    if (kind === 'foot' && (r.steps == null || r.stepsEstimated || estOf(r))) t.rough = true;
+  }
+  const line = (name, t, steps) => (t.n
+    ? `<div><span>${name}</span><span>${[steps && t.steps ? `${t.rough ? '~' : ''}${t.steps.toLocaleString()} steps` : '', fmtDist(t.dist), fmtDur(t.time), fmtKcal(t.kcal)].filter(Boolean).join(' · ')}</span></div>`
+    : `<div class="none"><span>${name}</span><span>nothing</span></div>`);
+  const rows = [];
+  let start = spanStart(Date.now(), sumSpan);
+  for (let i = 0; i < SUM_SPANS[sumSpan]; i++, start = spanBefore(start, sumSpan)) {
+    const e = by.get(start);
+    if (!e && i) continue; // the current one always shows; an empty earlier one is left out
+    rows.push(`<li><b>${esc(spanLabel(start, sumSpan, i === 0))}</b>${line('Physical', e?.phys ?? blank(), true)}${line('Riding', e?.ride ?? blank(), false)}</li>`);
+  }
+  $('sum-list').innerHTML = rows.join('');
+  const span = { day: 'days', week: 'weeks', month: 'months' }[sumSpan];
+  $('sum-note').textContent = `${me ? `${me}'s own outings` : 'Your outings'}, the last ${SUM_SPANS[sumSpan]} ${span}; a quiet ${span.slice(0, -1)} is left out. Physical is on foot, bike or horse. Riding is anything with a motor. Time is from start to finish, less pauses. Calories are rough, and a figure with ~ is partly estimated.`;
+}
+$('sum-tabs')?.addEventListener('click', (e) => {
+  const span = e.target.closest('button')?.dataset.span;
+  if (!SUM_SPANS[span]) return;
+  sumSpan = span;
+  localStorage.setItem('tt-sum-span', span);
+  renderSums();
+});
+
 // ---- saved rides screen -----------------------------------------------------
 
 function renderRides() {
@@ -2062,6 +2132,8 @@ function renderRides() {
     longest ? `Longest: ${fmtDist(distOf(longest))} (${longest.name}).` : '',
     steepest?.up >= 5 ? `Most climbing: ${Math.round(steepest.up)} m (${steepest.r.name}).` : '',
   ].filter(Boolean).join(' ') : '';
+
+  renderSums();
 
   $('pin-list').replaceChildren(...state.pins.map((p) => {
     const ride = state.rides.find((r) => r.id === p.ride);
