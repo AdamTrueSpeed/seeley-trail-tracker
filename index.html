@@ -53,6 +53,7 @@
         <button id="ride-names" class="word" aria-label="Switch the trail names between the real ones and the Tolkien edition" hidden>NAME<small id="ride-names-what">real</small></button>
         <button id="ride-show" class="word" aria-label="Choose which walks and rides are drawn on the map: all of them, today's only, or none">SHOW<small id="ride-show-what">all</small></button>
         <button id="ride-pins" class="word" aria-label="Show or hide the pins and photos on the map" hidden>PINS<small id="ride-pins-what">on</small></button>
+        <button id="ride-photos" class="word on" aria-label="See all the photos" hidden>PHOTO<small>see</small></button>
       </div>
       <div id="notice" class="notice" hidden></div>
     </div>
@@ -81,6 +82,7 @@
         <button id="net-out" aria-label="Zoom out">&minus;</button>
         <button id="net-fit" aria-label="Show everything">&#10530;<small>all</small></button>
         <button id="net-me" aria-label="Centre on me">&#9678;<small>me</small></button>
+        <button id="net-photos" class="word on" aria-label="See all the photos" hidden>PHOTO<small>see</small></button>
       </div>
     </div>
     <div class="panel">
@@ -98,6 +100,8 @@
       <!-- 1.85c: public trail maps near where you are, and maps sent to you; the one picked is drawn beside your own. -->
       <div id="visit-bar" class="toggle sys" hidden><span><small>Also on your map</small><b id="visit-name"></b><small id="visit-note"></small></span><button id="btn-visit-off" class="mid ghost">Remove</button></div>
       <button id="btn-near" class="big info">FIND TRAILS NEAR ME</button>
+      <!-- 1.85g: every photo in one place (Christianne could not find them on the map). -->
+      <button id="btn-photos" class="big info" hidden>PHOTOS</button>
       <div id="net-stats" class="netstats"></div>
       <!-- 1.85e: your own steps, distance, time and calories by day, week or month; physical and riding kept apart. -->
       <details id="sum-details" open hidden>
@@ -414,8 +418,17 @@
   <div id="viewer-stage"><img id="viewer-img" alt="" draggable="false"></div>
   <div class="viewer-bar">
     <div><b id="viewer-title"></b><span id="viewer-info"></span></div>
+    <button id="viewer-map" class="mid info" hidden>Show on map</button>
     <button id="viewer-close" class="mid">Close</button>
   </div>
+</dialog>
+<!-- Every photo, newest first. Tap one to see it full size. -->
+<dialog id="gallery">
+  <div class="viewer-bar top">
+    <div><b id="gallery-title">Photos</b><span id="gallery-info"></span></div>
+    <button id="gallery-close" class="mid">Close</button>
+  </div>
+  <div id="gallery-grid" class="gallery"></div>
 </dialog>
 <div id="toast" class="toast" hidden></div>
 

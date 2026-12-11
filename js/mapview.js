@@ -185,6 +185,16 @@ export class MapView {
     this.redraw();
   }
 
+  /** Put one place in the middle of the map, close enough to see what is there. */
+  lookAt(lat, lon) {
+    const [x, y] = this._xy(lat, lon);
+    this.setFollow(false);
+    this.cx = x;
+    this.cy = y;
+    if (this.scale < 1.5) this.scale = 1.5;
+    this.redraw();
+  }
+
   /** Show everything in the named layers (all layers if none given), plus the ride in progress. */
   fit(names) {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;

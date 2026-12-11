@@ -418,6 +418,27 @@ dialog input[type=text] {
 .viewer-bar div { flex: 1; min-width: 0; }
 .viewer-bar b { display: block; font-size: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .viewer-bar span { display: block; color: var(--muted); font-size: 13px; }
+/* ---- every photo in one place ---- */
+.mapbtns button#ride-photos, .mapbtns button#net-photos { font-size: 11.5px; letter-spacing: 0; }
+#gallery {
+  width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none;
+  margin: 0; padding: 0; border: 0; border-radius: 0; overflow: hidden; background: #000; color: var(--text, #fff);
+}
+#gallery[open] { display: flex; flex-direction: column; }
+.viewer-bar.top { border-top: 0; border-bottom: 2px solid var(--line); padding: calc(10px + env(safe-area-inset-top)) 14px 10px; }
+.gallery {
+  flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; align-content: start;
+  padding: 12px 12px calc(12px + env(safe-area-inset-bottom));
+}
+.gallery button {
+  display: block; padding: 0; margin: 0; border: 2px solid var(--info); border-radius: 12px; overflow: hidden;
+  background: #111; color: inherit; text-align: left; font: inherit; cursor: pointer;
+}
+.gallery img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; background: #222; }
+.gallery b { display: block; padding: 6px 8px 0; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gallery span { display: block; padding: 0 8px 7px; color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gallery p { grid-column: 1 / -1; color: var(--muted); font-size: 15px; margin: 8px 4px; }
 .list .thumb { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; border: 2px solid var(--info); display: block; }
 
 /* ---- share this app ---- */

@@ -26,7 +26,7 @@ import {
 
 // Numbering (the owner, 2026-11-29): a letter after the number for each release, 1.84a to 1.84z, then 1.85a, so the
 // number itself climbs slowly.
-const VERSION = '1.85f';
+const VERSION = '1.85g';
 // Where friends get the app. icons/qr.svg and icons/qr.png are this address as a
 // QR code: if it ever changes, the two pictures have to be made again.
 const SHARE_URL ='https://seeley-trail-tracker.seeley-trails.workers.dev/'; // keep in step with version.json (tools/check-release.mjs checks it)
@@ -1906,17 +1906,109 @@ async function photoOf(pin) {
 
 async function viewPhoto(pin) {
   const blob = await photoOf(pin);
-  if (!blob) { toast('The picture for this pin is missing.'); return; }
+  if (!blob) {
+    toast(cloud?.code ? 'This picture has not reached this phone yet. Press SYNC NOW on My trails, with a signal.' : 'The picture for this pin is missing.', 6000);
+    return;
+  }
   const url = URL.createObjectURL(blob);
-  await showPicture(url, pin.name, `${byName(pin)} · ${fmtDate(pin.t)} · ±${Math.round(pin.acc)} m · pinch or double-tap to zoom`);
+  const said = await showPicture(url, pin.name, `${byName(pin)} · ${fmtDate(pin.t)} · ±${Math.round(pin.acc)} m · pinch or double-tap to zoom`, true);
   URL.revokeObjectURL(url);
+  if (said === 'map') showPinOnMap(pin);
 }
 
-/** A picture at full screen. Pinch, drag, double-tap or use the mouse wheel to zoom. Resolves when closed. */
-function showPicture(url, title, info) {
+/** The Record map, with this pin or photo in the middle of it. */
+function showPinOnMap(pin) {
+  if ($('gallery')?.open) $('gallery').close();
+  if (settings.showPins === false) { // it was hidden: a photo nobody can see on the map is no answer
+    settings.showPins = true;
+    saveSettings();
+    renderPinsButton();
+    netMap.setPins(shownPins());
+  }
+  rideMap.setPins(shownPins());
+  showView('ride');
+  rideMap.lookAt(pin.lat, pin.lon);
+  toast(`${pin.name}: the ${pin.photo ? 'blue camera mark' : 'yellow mark'} in the middle of the map.`, 5000);
+}
+
+// ---- every photo in one place (1.85g) -------------------------------------------------
+//
+// Christianne, 2026-12-11, could not find the photos on her map. They were only small marks on the map that did
+// nothing when tapped, and a closed list at the bottom of My trails. Now: a PHOTO button on both maps and a PHOTOS
+// button on My trails open them all, newest first, and a tap on a mark on the map opens that photo or pin.
+
+const photoPins = () => state.pins.filter((p) => p.photo).sort((a, b) => (b.t ?? 0) - (a.t ?? 0));
+
+function renderPhotoButtons() {
+  const n = photoPins().length;
+  for (const id of ['ride-photos', 'net-photos']) if ($(id)) $(id).hidden = false;
+  if ($('btn-photos')) {
+    $('btn-photos').hidden = !n;
+    $('btn-photos').textContent = `SEE THE PHOTOS (${n})`;
+  }
+}
+
+function showGallery() {
+  const box = $('gallery');
+  if (!box) return; // an older page with this newer script
+  const list = photoPins();
+  const people = [...new Set(list.map((p) => byName(p)))];
+  $('gallery-info').textContent = list.length
+    ? `${list.length} photo${list.length === 1 ? '' : 's'}${people.length > 1 ? ` by ${people.join(' and ')}` : ''} · newest first · tap one to open it`
+    : '';
+  const grid = $('gallery-grid');
+  grid.replaceChildren(...list.map((p) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.id = p.id;
+    b.innerHTML = `<img src="${esc(p.thumb ?? '')}" alt=""><b>${esc(p.head ?? p.name)}</b><span>${esc(byName(p))} · ${fmtDate(p.t)}</span>`;
+    return b;
+  }));
+  if (!list.length) {
+    const p = document.createElement('p');
+    p.textContent = cloud?.code
+      ? 'No photos yet. Press PHOTO on the Record screen to take one. Photos taken by anyone on your cloud sync show up here by themselves.'
+      : 'No photos yet. Press PHOTO on the Record screen to take one. To see the photos your family takes, turn on cloud sync on My trails and join with the family code.';
+    grid.append(p);
+  }
+  if (!box.open) box.showModal();
+}
+$('gallery-close')?.addEventListener('click', () => $('gallery').close());
+$('gallery-grid')?.addEventListener('click', async (e) => {
+  const pin = state.pins.find((p) => p.id === Number(e.target.closest('button')?.dataset.id));
+  if (pin) await viewPhoto(pin);
+});
+for (const id of ['ride-photos', 'net-photos', 'btn-photos']) $(id)?.addEventListener('click', showGallery);
+
+/** A tap on the Record map or the My trails map: the pin or photo under the finger, if there is one, is opened. */
+async function tapPin(map, lat, lon) {
+  if ($('dlg').open) return;
+  const reach = map.metres(26); // a finger is not a needle
+  let best = null, bestD = reach;
+  for (const p of shownPins()) {
+    const d = haversine(lat, lon, p.lat, p.lon);
+    if (d <= bestD) { best = p; bestD = d; }
+  }
+  if (!best) return;
+  if (best.photo) { await viewPhoto(best); return; }
+  const res = await ask({
+    title: best.head ?? best.name,
+    body: `${best.head && best.desc ? `${best.desc}\n\n` : ''}A pin dropped by ${byName(best)}, ${fmtDate(best.t)}.`,
+    buttons: [{ label: 'GUIDE ME THERE', value: 'guide', cls: 'info' }, { label: 'Close', value: 'cancel' }],
+    focus: false,
+  });
+  if (res.button === 'guide') guideTo(best);
+}
+
+/**
+ * A picture at full screen. Pinch, drag, double-tap or use the mouse wheel to zoom.
+ * Resolves when closed: 'map' if "Show on map" was pressed (offered when onMap is true).
+ */
+function showPicture(url, title, info, onMap = false) {
   const box = $('viewer'), stage = $('viewer-stage'), img = $('viewer-img');
   $('viewer-title').textContent = title;
   $('viewer-info').textContent = info;
+  if ($('viewer-map')) $('viewer-map').hidden = !onMap;
   img.style.transform = '';
   img.src = url;
   let s = 1, x = 0, y = 0, lastTap = 0, moved = 0;
@@ -1978,15 +2070,16 @@ function showPicture(url, title, info) {
   on(stage, 'pointercancel', lift);
   on(stage, 'wheel', (e) => { e.preventDefault(); zoomAt(e.clientX, e.clientY, s * (e.deltaY < 0 ? 1.25 : 0.8)); }, { passive: false });
   return new Promise((resolve) => {
-    const done = () => {
+    const done = (said) => {
       stop.abort();
       img.removeAttribute('src');
       img.style.transform = '';
-      resolve();
+      resolve(said);
     };
     // Finish on the tap itself: the dialog's own "close" event can arrive late (see ask()).
     on($('viewer-close'), 'click', () => { box.close(); done(); });
-    on(box, 'close', done);
+    if ($('viewer-map')) on($('viewer-map'), 'click', () => { box.close(); done('map'); });
+    on(box, 'close', () => done());
     box.showModal();
   });
 }
@@ -2175,6 +2268,7 @@ function renderRides() {
     return li;
   }));
   $('pin-empty').hidden = state.pins.length > 0;
+  renderPhotoButtons();
 }
 
 $('ride-list').addEventListener('click', async (e) => {
@@ -5872,6 +5966,9 @@ $('ride-show').addEventListener('click', () => {
       : 'Showing the map only. Your walks and rides are hidden, not deleted.', key ? 9000 : 5000);
 });
 rideMap.onFollowChange = showMapView;
+rideMap.onTap = (lat, lon) => { tapPin(rideMap, lat, lon); };
+netMap.onTap = (lat, lon) => { tapPin(netMap, lat, lon); };
+renderPhotoButtons();
 $('net-in').addEventListener('click', () => netMap.zoom(1.5));
 $('net-out').addEventListener('click', () => netMap.zoom(1 / 1.5));
 $('net-fit').addEventListener('click', () => { if (!netMap.fit(['raw', 'merged'])) netMap.fit(); });
