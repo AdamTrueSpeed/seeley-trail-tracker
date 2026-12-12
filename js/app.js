@@ -26,7 +26,7 @@ import {
 
 // Numbering (the owner, 2026-11-29): a letter after the number for each release, 1.84a to 1.84z, then 1.85a, so the
 // number itself climbs slowly.
-const VERSION = '1.85g';
+const VERSION = '1.85h';
 // Where friends get the app. icons/qr.svg and icons/qr.png are this address as a
 // QR code: if it ever changes, the two pictures have to be made again.
 const SHARE_URL ='https://seeley-trail-tracker.seeley-trails.workers.dev/'; // keep in step with version.json (tools/check-release.mjs checks it)
@@ -3492,9 +3492,19 @@ function challengeCard(entry, t) {
     </div>`;
 }
 
+/** The challenge started or joined last that is still running (the list is newest first), or null. */
+const latestChallenge = () => chal.list.find((entry) => !isOver(entry.ch, today())) ?? null;
+
 function renderChallenges() {
   if (state.view !== 'hunt') return;
   const t = today();
+  if ($('btn-send-chal')) {
+    const latest = latestChallenge();
+    $('btn-send-chal').textContent = latest ? 'SEND MY LATEST CHALLENGE' : 'START A CHALLENGE AND SEND IT';
+    $('send-chal-note').textContent = latest
+      ? `"${latest.ch.name}" (${lengthText(latest.ch)}). Send it to as many people as you like: each one who taps the link joins the same scoreboard.`
+      : 'No challenge is running at the moment. This starts one and sends it.';
+  }
   $('chal-body').innerHTML = `
     ${chal.list.map((entry) => challengeCard(entry, t)).join('')}
     ${chal.list.length ? '' : `<p class="hint">See who can go furthest: you, your friends or your family.</p>
@@ -3676,6 +3686,11 @@ async function checkInbox() {
   }
 }
 
+$('btn-send-chal')?.addEventListener('click', async () => {
+  const entry = latestChallenge() ?? await newChallenge();
+  if (entry) await inviteTo(entry);
+});
+$('btn-send-app')?.addEventListener('click', () => $('btn-share-link').click());
 $('chal-body').addEventListener('click', async (e) => {
   const act = e.target.closest('[data-act]')?.dataset.act;
   if (!act) return;
