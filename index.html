@@ -249,7 +249,10 @@
   <section class="view page" id="view-hunt" hidden>
     <!-- 1.85h: always here, so a challenge already sent to one person can go to the next, and so can the app itself. -->
     <h1>Send to someone</h1>
-    <button id="btn-send-chal" class="big go">SEND MY LATEST CHALLENGE</button>
+    <!-- 1.85i: dare people to beat the owner's most recent walk, at any time. The same button is under Settings > Share this app. -->
+    <button class="big go" data-walk-dare>CHALLENGE WITH MY LATEST WALK</button>
+    <p class="hint" data-walk-note></p>
+    <button id="btn-send-chal" class="big info">SEND MY LATEST CHALLENGE</button>
     <p id="send-chal-note" class="hint"></p>
     <button id="btn-send-app" class="big info">SEND JUST THE APP</button>
     <p class="hint">A link that opens Seeley Trail Tracker and installs it, on Android or iPhone. No challenge with it.</p>
@@ -316,6 +319,8 @@
       <button id="btn-share-link" class="mid">Share the link</button>
       <button id="btn-share-qr" class="mid">Share the QR picture</button>
     </div>
+    <button class="big go" data-walk-dare>CHALLENGE WITH MY LATEST WALK</button>
+    <p class="hint" data-walk-note></p>
     <div class="btnrow">
       <button id="btn-print-qr" class="mid ghost">Print a QR poster</button>
     </div>

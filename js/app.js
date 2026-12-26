@@ -26,7 +26,7 @@ import {
 
 // Numbering (the owner, 2026-11-29): a letter after the number for each release, 1.84a to 1.84z, then 1.85a, so the
 // number itself climbs slowly.
-const VERSION = '1.85h';
+const VERSION = '1.85i';
 // Where friends get the app. icons/qr.svg and icons/qr.png are this address as a
 // QR code: if it ever changes, the two pictures have to be made again.
 const SHARE_URL ='https://seeley-trail-tracker.seeley-trails.workers.dev/'; // keep in step with version.json (tools/check-release.mjs checks it)
@@ -3396,7 +3396,9 @@ chal.seen ??= [];
 const saveChal = () => localStorage.setItem('tt-challenges', JSON.stringify(chal));
 const today = () => dayOf(Date.now());
 const myName = () => settings.userName || 'Someone';
-const outings = () => doneRides().map((r) => ({ t: r.startedAt ?? r.id, dist: r.dist ?? 0, ms: movingOf(r) || timeOf(r), method: methodOf(r), noun: nounOf(r) }));
+/** Recorded by this phone's owner: with cloud sync the family's outings are on this phone too, and are not theirs to score. */
+const isMine = (r) => !settings.userName || !r.by || r.by === settings.userName;
+const outings = () => doneRides().filter(isMine).map((r) => ({ t: r.startedAt ?? r.id, dist: r.dist ?? 0, ms: movingOf(r) || timeOf(r), method: methodOf(r), noun: nounOf(r) }));
 const lengthText = (ch) => (ch.days === 1 ? `${dayLabel(ch.start)} only` : ch.days ? `${dayLabel(ch.start)} to ${dayLabel(lastDayOf(ch))}` : `from ${dayLabel(ch.start)}, no end date`);
 const NEEDS_SIGNAL = 'That needs a signal. Try again when you have one.';
 
@@ -3498,6 +3500,7 @@ const latestChallenge = () => chal.list.find((entry) => !isOver(entry.ch, today(
 function renderChallenges() {
   if (state.view !== 'hunt') return;
   const t = today();
+  renderWalkDare();
   if ($('btn-send-chal')) {
     const latest = latestChallenge();
     $('btn-send-chal').textContent = latest ? 'SEND MY LATEST CHALLENGE' : 'START A CHALLENGE AND SEND IT';
@@ -3521,7 +3524,53 @@ function renderChallenges() {
     <p class="hint">Sent a challenge? Just tap the link in the message. Use the second button only if the link did not open the app.</p>`;
 }
 
-/** Make a challenge. With `quick` ({ name, kind, days }) nothing is asked. Returns its entry, or null. */
+/** This phone's owner's most recent walk, or their most recent ride if they have never walked. Null if neither (a few metres is not an outing). */
+function latestWalk() {
+  const mine = doneRides().filter((r) => isMine(r) && (r.dist ?? 0) >= 50).sort((a, b) => (b.startedAt ?? b.id) - (a.startedAt ?? a.id));
+  return mine.find((r) => methodOf(r).kind === 'foot') ?? mine[0] ?? null;
+}
+
+/** "today" or "on Thu, Dec 24", for the day of an outing. */
+const whenText = (day) => (day === today() ? 'today' : `on ${dayLabel(day)}`);
+
+/** The two "challenge with my latest walk" buttons (Play, and Settings > Share this app) and the line under each. */
+function renderWalkDare() {
+  const ride = latestWalk();
+  for (const b of document.querySelectorAll('[data-walk-dare]')) {
+    b.textContent = `CHALLENGE WITH MY LATEST ${ride ? nounOf(ride).toUpperCase() : 'WALK'}`;
+    b.disabled = !ride;
+  }
+  for (const p of document.querySelectorAll('[data-walk-note]')) {
+    p.textContent = ride
+      ? `"${ride.name}": ${fmtDist(ride.dist)}, ${whenText(dayOf(ride.startedAt ?? ride.id))}. Dares people to beat it.`
+      : 'Record a walk first, then you can dare people to beat it.';
+  }
+}
+
+/**
+ * "I did a 3 km walk on Thursday. Can you beat me?", from the owner's most recent walk, at any time (1.85i). The
+ * challenge runs 7 days from the day of the walk, so the walk itself is on the board; for a walk too old for that
+ * it runs 7 days from today. Pressed again for the same walk, the same challenge goes to the next person.
+ */
+async function walkDare() {
+  const ride = latestWalk();
+  if (!ride) return;
+  const old = chal.list.find((e) => e.ride === ride.id && !isOver(e.ch, today()));
+  if (old) { await inviteTo(old); return; }
+  const day = dayOf(ride.startedAt ?? ride.id), noun = nounOf(ride);
+  const entry = await newChallenge({
+    name: `Beat ${myName()}'s ${fmtDist(ride.dist)} ${noun}`, kind: methodOf(ride).kind === 'foot' ? 'foot' : 'wheels', days: 7,
+    start: day >= addDays(today(), -5) ? day : today(),
+    ride: ride.id, dare: { by: myName(), dist: ride.dist, noun, day },
+  });
+  if (entry) await inviteTo(entry);
+}
+for (const b of document.querySelectorAll('[data-walk-dare]')) b.addEventListener('click', walkDare);
+
+/**
+ * Make a challenge. With `quick` ({ name, kind, days }) nothing is asked. Returns its entry, or null.
+ * `quick` may also say which day it starts, and which outing (`ride`, `dare`) it dares people to beat.
+ */
 async function newChallenge(quick = null) {
   let { name, kind, days } = quick ?? {};
   let teams = [], team = '';
@@ -3586,7 +3635,7 @@ async function newChallenge(quick = null) {
       team = mine.button;
     }
   }
-  const entry = { ch: { id: newChallengeId(), name: name.slice(0, 60), kind, start: today(), days, teams, by: myName() }, team, scores: [] };
+  const entry = { ch: { id: newChallengeId(), name: name.slice(0, 60), kind, start: quick?.start ?? today(), days, teams, by: myName() }, team, scores: [], ...(quick?.dare ? { ride: quick.ride, dare: quick.dare } : {}) };
   try { await createChallenge(entry.ch); } catch (err) { toast(err.refused ? err.message : NEEDS_SIGNAL, 5000); return null; }
   chal.list.unshift(entry);
   saveChal();
@@ -3604,8 +3653,9 @@ async function quickDare(ride) {
 
 /** Send a challenge out: to friends inside the app, or as a link by any other means. */
 async function inviteTo(entry) {
-  const { ch } = entry, dare = myDare(ch), friends = settings.friends;
-  const pitch = dare ? `I did a ${dareText(dare)} today on Seeley Trail Tracker. Can you beat me?` : `Join my challenge "${ch.name}" on Seeley Trail Tracker. Can you beat me?`;
+  const { ch } = entry, dare = entry.dare ?? myDare(ch), friends = settings.friends;
+  const when = whenText(dare?.day ?? today());
+  const pitch = dare ? `I did a ${dareText(dare)} ${when} on Seeley Trail Tracker. Can you beat me?` : `Join my challenge "${ch.name}" on Seeley Trail Tracker. Can you beat me?`;
   const res = await ask({
     title: 'Send this challenge',
     body: `Your message will say:\n"${pitch}"\n\n${friends.length ? 'Friends on your list see it the next time they open the app. For anyone else, send it by text or email.' : 'Send it the way you send any message.'} When they tap the link they are in. If they do not have the app yet, the link gets it for them first.`,
@@ -3617,7 +3667,7 @@ async function inviteTo(entry) {
   });
   if (res.button === 'app') {
     try {
-      const title = dare ? `${dare.by} did a ${dareText(dare)} today. Can you beat that?` : `${myName()} invites you to "${ch.name}".`;
+      const title = dare ? `${dare.by} did a ${dareText(dare)} ${when}. Can you beat that?` : `${myName()} invites you to "${ch.name}".`;
       await sendInvites(friends.map((f) => f.code), ch.id, myName(), title);
       toast(`Sent to ${friends.length === 1 ? 'your friend' : `${friends.length} friends`}. They see it when they next open the app.`, 6000);
     } catch (err) { toast(err.refused ? err.message : NEEDS_SIGNAL, 5000); }
@@ -5798,7 +5848,7 @@ function showView(view) {
     renderChallenges();
     refreshChallenges();
   }
-  if (view === 'settings') renderSettings();
+  if (view === 'settings') { renderSettings(); renderWalkDare(); }
   if (view === 'net') renderCloud(); // Cloud sync is on the My trails screen
   if (view === 'net') {
     renderSettings();
