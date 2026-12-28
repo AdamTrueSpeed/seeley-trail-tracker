@@ -26,7 +26,7 @@ import {
 
 // Numbering (the owner, 2026-11-29): a letter after the number for each release, 1.84a to 1.84z, then 1.85a, so the
 // number itself climbs slowly.
-const VERSION = '1.85i';
+const VERSION = '1.85j';
 // Where friends get the app. icons/qr.svg and icons/qr.png are this address as a
 // QR code: if it ever changes, the two pictures have to be made again.
 const SHARE_URL ='https://seeley-trail-tracker.seeley-trails.workers.dev/'; // keep in step with version.json (tools/check-release.mjs checks it)
@@ -1027,6 +1027,58 @@ function shownRides(show, now = Date.now()) {
 const DAY_COLORS = [{ hex: SAVED_COLOR, word: 'teal' }, { hex: '#ffd21f', word: 'yellow' }, { hex: '#ff5ad1', word: 'pink' },
   { hex: '#6ab7ff', word: 'blue' }, { hex: '#ffffff', word: 'white' }, { hex: '#b4ff3d', word: 'lime' }];
 const dayColor = (i, count) => DAY_COLORS[count > 1 ? i % DAY_COLORS.length : 0];
+
+/**
+ * The review of today's walks and rides, opened by SHOW: TODAY (the owner, 2026-12-28: "You should provide the stats for the
+ * current day's walks as a review"). The totals are this person's own, with on foot, bike or horse, and machine kept apart;
+ * under them every outing of the day, in the colour it has on the map. A tap on one opens its full report.
+ */
+async function showToday() {
+  const el = (tag, cls, text) => Object.assign(document.createElement(tag), cls ? { className: cls } : {}, text != null ? { textContent: text } : {});
+  const clock = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const drawn = shownRides('today'), date = new Date(), today = date.toDateString();
+  const all = doneRides().filter((r) => new Date(r.startedAt).toDateString() === today).sort((a, b) => a.startedAt - b.startedAt);
+  const climbed = (r) => { const p = profileOf(heightSegs(r)); return p.length > 4 ? climbOf(p.map((q) => q.alt)).up : null; };
+  const sum = (list, f) => list.reduce((t, r) => t + (f(r) ?? 0), 0);
+  for (;;) {
+    const view = el('div');
+    for (const [kind, name] of [['foot', 'On foot'], ['bike', 'By bike or horse'], ['motor', 'By machine']]) {
+      const group = all.filter((r) => isMine(r) && (['foot', 'bike'].includes(methodOf(r).kind) ? methodOf(r).kind : 'motor') === kind);
+      if (!group.length) continue;
+      const dist = sum(group, distOf), moving = sum(group, movingOf), ups = group.map(climbed).filter((u) => u != null);
+      const rough = group.some((r) => r.steps == null || r.stepsEstimated || estOf(r));
+      const figures = [[`${group.some(estOf) ? '~' : ''}${fmtDist(dist)}`, 'distance'], [fmtClock(sum(group, timeOf)), 'time'],
+        kind === 'foot' ? [`${rough ? '~' : ''}${sum(group, stepsOf).toLocaleString()}`, 'steps'] : [fmtClock(moving), 'moving'],
+        [fmtKcal(sum(group, kcalOf)).replace(' kcal', ''), 'calories'], [moving > 0 ? fmtSpeed(dist, moving).replace(' km/h', '') : '-', 'km/h average'],
+        [ups.length ? `${Math.round(ups.reduce((a, b) => a + b, 0))} m` : '-', 'climbed']];
+      const grid = el('div', 'netstats report');
+      for (const [v, k] of figures) { const d = el('div'); d.append(el('b', null, v), el('i', null, k)); grid.append(d); }
+      view.append(el('h3', 'dayhead', `${name}: ${group.length} ${kind === 'foot' ? 'outing' : 'ride'}${group.length === 1 ? '' : 's'}`), grid);
+    }
+    let picked = null;
+    const list = el('div', 'daylist');
+    for (const r of all) {
+      const i = drawn.indexOf(r), row = el('button', null), dot = el('span', 'dot'), text = el('span');
+      row.type = 'button';
+      if (i >= 0) dot.style.background = dayColor(i, drawn.length).hex;
+      text.append(el('b', null, `${clock(r.startedAt)} · ${rideName(r)}`),
+        el('small', null, [isMine(r) ? '' : byName(r), methodOf(r).short, `${estOf(r) ? '~' : ''}${fmtDist(distOf(r))}`, fmtDur(timeOf(r)), stepsText(r),
+          isMine(r) ? fmtKcal(kcalOf(r)) : '', i < 0 ? 'switched off, so not on the map' : ''].filter(Boolean).join(' · ')));
+      row.append(dot, text);
+      row.addEventListener('click', () => { picked = r; $('dlg').oncancel?.(); });
+      list.append(row);
+    }
+    view.append(list, el('p', 'hint', `Colours match the lines on the map. Tap one for its full report.${all.every(isMine) ? '' : ' The totals are your own outings only.'} Calories and climbing are rough; ~ means partly estimated.`));
+    await ask({
+      title: 'Today so far',
+      body: date.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }),
+      extra: view,
+      buttons: [{ label: "SEE TODAY'S MAP", value: 'cancel', cls: 'go' }],
+    });
+    if (!picked) return;
+    await showReport(picked);
+  }
+}
 
 // ---- ride screen ------------------------------------------------------------
 
@@ -6023,8 +6075,15 @@ $('ride-show').addEventListener('click', () => {
   saveSettings();
   refreshRideMap();
   const day = shownRides(settings.rideShow), n = day.length;
+  // The day's figures. Not during a recording: there the map and FINISH must stay in reach, so the short message does.
+  if (settings.rideShow === 'today' && !state.current && !$('dlg').open
+    && doneRides().some((r) => new Date(r.startedAt).toDateString() === new Date().toDateString())) {
+    $('toast').hidden = true;
+    showToday();
+    return;
+  }
   // More than one today: say which colour is which, by who recorded it and when it started.
-  const key = settings.rideShow === 'today' && n > 1 ? ` ${day.map((r, i) => `${dayColor(i, n).word}: ${r.by ? `${r.by}, ` : ''}${new Date(r.startedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`).join('; ')}.` : '';
+  const key = settings.rideShow === 'today' && n > 1 ? ` ${day.map((r, i) => `${dayColor(i, n).word}: ${r.by ? `${r.by}, ` : ''}${new Date(r.startedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`).join('; ')}`.replace(/\.?$/, '.') : '';
   const things = (k) => `${k} walk${k === 1 ? '' : 's'} or ride${k === 1 ? '' : 's'}`;
   toast(settings.rideShow === 'all' ? `Showing everything recorded so far (${things(n)}).`
     : settings.rideShow === 'today' ? (n ? `Showing today only (${things(n)}).${key}` : 'Showing today only: nothing recorded yet today.')

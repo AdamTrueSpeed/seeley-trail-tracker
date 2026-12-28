@@ -285,6 +285,14 @@ details.adv > summary { font-size: 18px; }
 details.adv h1 { font-size: 17px; margin: 16px 0 6px; }
 .netstats.report { margin: 4px 0 10px; }
 .netstats.report b { font-size: 20px; }
+.dayhead { margin: 10px 0 4px; font-size: 17px; }
+.daylist button {
+  display: grid; grid-template-columns: 16px 1fr; gap: 10px; align-items: center; width: 100%; min-height: 56px; padding: 8px 2px;
+  background: none; border: 0; border-top: 1px solid var(--line); color: #fff; font: inherit; text-align: left; cursor: pointer;
+}
+.daylist .dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--muted); }
+.daylist b { display: block; font-size: 16px; overflow-wrap: anywhere; }
+.daylist small { display: block; margin-top: 2px; color: var(--muted); font-size: 14px; font-weight: 600; }
 canvas.heights { display: block; width: 100%; height: auto; background: var(--panel); border: 2px solid var(--line); border-radius: 12px; }
 details.more { margin-bottom: 10px; }
 details.more p { margin: 2px 0 6px; font-size: 14.5px; }
